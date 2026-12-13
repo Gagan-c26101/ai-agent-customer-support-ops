@@ -81,4 +81,8 @@ def draft_response(state: SupportState) -> dict:
         response = f"{greeting} {body}"
     else:
         response = f"{greeting} {body}"
-    return {"response": response, "status": state.get("status", "resolved")}
+    return {
+        "response": response,
+        "status": state.get("status", "resolved"),
+        "needs_human_review": bool(state.get("needs_human_review", False)),
+    }
