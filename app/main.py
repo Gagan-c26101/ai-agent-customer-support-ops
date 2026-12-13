@@ -1,18 +1,18 @@
 from contextlib import asynccontextmanager
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import structlog
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from sqlalchemy import text
 
 from app.agents.graph import build_graph
 from app.api.schemas import SupportRequest, SupportResponse
 from app.core.config import settings
 from app.core.logging import configure_logging
 from app.core.security import require_api_key
-from app.db.session import engine
+from app.db.models import AuditEvent, SupportCase
+from app.db.session import SessionFactory, engine
 
 configure_logging()
 logger = structlog.get_logger()
@@ -31,8 +31,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.2.0",
-    description="Secure, checkpointed LangGraph customer-support operations API",
+    version="0.3.0",
+    description="Checkpointed LangGraph customer-support operations API",
     lifespan=lifespan,
 )
 app.add_middleware(
@@ -47,6 +47,7 @@ app.add_middleware(
 @app.middleware("http")
 async def request_context(request: Request, call_next):
     request_id = request.headers.get("X-Request-ID") or str(uuid4())
+    request.state.request_id = request_id
     structlog.contextvars.bind_contextvars(request_id=request_id)
     try:
         response = await call_next(request)
@@ -65,6 +66,7 @@ async def liveness():
 async def readiness():
     try:
         async with engine.connect() as connection:
+            from sqlalchemy import text
             await connection.execute(text("SELECT 1"))
     except Exception as exc:
         logger.exception("readiness_check_failed")
@@ -81,15 +83,44 @@ async def readiness():
 async def investigate_support_case(payload: SupportRequest, request: Request):
     if len(payload.message) > settings.max_request_chars:
         raise HTTPException(status_code=413, detail="Support request is too large")
-    thread_id = str(uuid4())
+
+    case_id = uuid4()
+    thread_id = str(case_id)
     try:
         result = await request.app.state.support_graph.ainvoke(
             {"customer_id": payload.customer_id, "message": payload.message, "channel": payload.channel},
             config={"configurable": {"thread_id": thread_id}},
         )
+        async with SessionFactory() as session:
+            session.add(SupportCase(
+                id=case_id,
+                tenant_id=settings.tenant_id,
+                customer_id=payload.customer_id,
+                channel=payload.channel,
+                issue_type=result.get("issue_type"),
+                status=result.get("status", "unknown"),
+                request_text=payload.message,
+                diagnosis=result.get("diagnosis"),
+                response_text=result.get("response"),
+                investigation=result.get("transaction", {}),
+            ))
+            session.add(AuditEvent(
+                tenant_id=settings.tenant_id,
+                actor_type="service_api",
+                event_type="support.case.investigated",
+                resource_id=thread_id,
+                event_metadata={
+                    "issue_type": result.get("issue_type"),
+                    "status": result.get("status", "unknown"),
+                    "needs_human_review": result.get("needs_human_review", False),
+                    "request_id": request.state.request_id,
+                },
+            ))
+            await session.commit()
     except Exception:
-        logger.exception("support_workflow_failed", thread_id=thread_id)
+        logger.exception("support_workflow_or_persistence_failed", thread_id=thread_id)
         raise HTTPException(status_code=500, detail="The support workflow failed. Please retry.")
+
     return SupportResponse(
         thread_id=thread_id,
         issue_type=result.get("issue_type", "unknown"),
