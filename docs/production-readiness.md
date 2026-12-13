@@ -7,8 +7,11 @@ This project is being developed as a deployable application, not a chatbot sampl
 - API lifespan initializes the async PostgreSQL checkpointer.
 - Support cases are persisted to PostgreSQL after workflow completion.
 - An audit event is appended for each investigated support case.
-- Initial Alembic migrations create support-case and audit-event tables.
-- Support endpoint requires a service API key and uses a configured tenant identifier.
+- Alembic migrations create support-case, audit-event, tenant, and tenant-API-key tables.
+- Tenant-scoped API keys are authenticated using one-way SHA-256 digests; plaintext secrets are generated once and never persisted.
+- API keys carry scopes and support expiry/revocation fields; disabled tenants and disabled/revoked/expired keys are rejected.
+- Authenticated tenant identity is derived from the API key, not a global tenant environment variable.
+- LangGraph thread IDs are namespaced by tenant.
 - Request IDs are propagated and structured logs include correlation context.
 - Request validation rejects unknown fields and malformed customer IDs.
 - CORS origins are explicitly configured.
@@ -19,11 +22,11 @@ This project is being developed as a deployable application, not a chatbot sampl
 ## Required before external production traffic
 
 ### Identity and access
-- Replace the initial single service API key with tenant-scoped API keys or OIDC/JWT identity.
-- Store only API-key hashes; support rotation, revocation, scopes, and audit trails.
+- Add an administrative key-management workflow for rotation, revocation, and expiry without direct database access.
 - Add role-based permissions for support agents, reviewers, and administrators.
-- Derive tenant identity from authenticated credentials, not a global environment variable.
-- Enforce tenant ownership in every query, graph thread, tool call, and audit record.
+- Add database-enforced tenant isolation (e.g. PostgreSQL row-level security) and tenant-filtered read APIs.
+- Add integration tests proving that a disabled tenant and cross-tenant resource access are rejected.
+- Add rate limits, abuse controls, and authentication telemetry.
 
 ### Data and workflow durability
 - Add idempotency keys and deduplicate client retries and webhook/event delivery.
