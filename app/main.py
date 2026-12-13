@@ -21,7 +21,7 @@ from app.db.session import SessionFactory, engine
 
 configure_logging()
 logger = structlog.get_logger()
-IDEMPOTENCY_LEASE_SECONDS = 90
+IDEMPOTENCY_LEASE_SECONDS = 300
 
 
 @asynccontextmanager
