@@ -10,7 +10,7 @@ from app.agents.graph import build_graph
 from app.api.schemas import SupportRequest, SupportResponse
 from app.core.config import settings
 from app.core.logging import configure_logging
-from app.core.security import require_api_key
+from app.core.security import AuthContext, require_scope
 from app.db.models import AuditEvent, SupportCase
 from app.db.session import SessionFactory, engine
 
@@ -31,8 +31,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.3.0",
-    description="Checkpointed LangGraph customer-support operations API",
+    version="0.4.0",
+    description="Tenant-scoped, checkpointed LangGraph customer-support operations API",
     lifespan=lifespan,
 )
 app.add_middleware(
@@ -40,7 +40,7 @@ app.add_middleware(
     allow_origins=settings.allowed_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "X-API-Key", "X-Request-ID"],
+    allow_headers=["Content-Type", "X-API-Key", "X-Request-ID", "Idempotency-Key"],
 )
 
 
@@ -77,15 +77,19 @@ async def readiness():
 @app.post(
     "/api/v1/support/investigate",
     response_model=SupportResponse,
-    dependencies=[Depends(require_api_key)],
     tags=["support"],
 )
-async def investigate_support_case(payload: SupportRequest, request: Request):
+async def investigate_support_case(
+    payload: SupportRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_scope("support:investigate")),
+):
     if len(payload.message) > settings.max_request_chars:
         raise HTTPException(status_code=413, detail="Support request is too large")
 
     case_id = uuid4()
-    thread_id = str(case_id)
+    # Namespace thread IDs so checkpoint state cannot collide across tenants.
+    thread_id = f"{auth.tenant_id}:{case_id}"
     try:
         result = await request.app.state.support_graph.ainvoke(
             {"customer_id": payload.customer_id, "message": payload.message, "channel": payload.channel},
@@ -94,7 +98,7 @@ async def investigate_support_case(payload: SupportRequest, request: Request):
         async with SessionFactory() as session:
             session.add(SupportCase(
                 id=case_id,
-                tenant_id=settings.tenant_id,
+                tenant_id=auth.tenant_id,
                 customer_id=payload.customer_id,
                 channel=payload.channel,
                 issue_type=result.get("issue_type"),
@@ -105,10 +109,10 @@ async def investigate_support_case(payload: SupportRequest, request: Request):
                 investigation=result.get("transaction", {}),
             ))
             session.add(AuditEvent(
-                tenant_id=settings.tenant_id,
-                actor_type="service_api",
+                tenant_id=auth.tenant_id,
+                actor_type=f"api_key:{auth.key_id}",
                 event_type="support.case.investigated",
-                resource_id=thread_id,
+                resource_id=str(case_id),
                 event_metadata={
                     "issue_type": result.get("issue_type"),
                     "status": result.get("status", "unknown"),
