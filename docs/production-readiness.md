@@ -2,16 +2,19 @@
 
 This project is being developed as a deployable application, not a chatbot sample. A capability is not production-ready until its implementation, automated tests, operational behavior, and deployment configuration are verified.
 
-## Current foundation
-- LangGraph graph supports an injected durable checkpointer.
-- API lifespan initializes the PostgreSQL LangGraph checkpointer.
-- PostgreSQL connectivity is exposed through a readiness probe.
-- Support endpoint requires an API key.
+## Implemented foundation (not yet production-certified)
+- LangGraph graph supports an injected durable PostgreSQL checkpointer.
+- API lifespan initializes the async PostgreSQL checkpointer.
+- Support cases are persisted to PostgreSQL after workflow completion.
+- An audit event is appended for each investigated support case.
+- Initial Alembic migrations create support-case and audit-event tables.
+- Support endpoint requires a service API key and uses a configured tenant identifier.
 - Request IDs are propagated and structured logs include correlation context.
 - Request validation rejects unknown fields and malformed customer IDs.
 - CORS origins are explicitly configured.
 - Docker Compose provides a local PostgreSQL-backed development environment.
-- CI runs lint and unit tests.
+- Container runs as a non-root user and applies migrations on startup.
+- CI workflow is configured for lint and unit tests; its execution result still needs verification.
 
 ## Required before external production traffic
 
@@ -19,14 +22,15 @@ This project is being developed as a deployable application, not a chatbot sampl
 - Replace the initial single service API key with tenant-scoped API keys or OIDC/JWT identity.
 - Store only API-key hashes; support rotation, revocation, scopes, and audit trails.
 - Add role-based permissions for support agents, reviewers, and administrators.
+- Derive tenant identity from authenticated credentials, not a global environment variable.
 - Enforce tenant ownership in every query, graph thread, tool call, and audit record.
 
 ### Data and workflow durability
-- Persist support cases and immutable audit events in PostgreSQL.
-- Add Alembic migrations, retention policies, encryption, backups, and restore drills.
-- Use durable LangGraph checkpoints with tenant-scoped thread identifiers.
-- Implement idempotency keys for request retries and deduplicate webhook/event delivery.
+- Add idempotency keys and deduplicate client retries and webhook/event delivery.
 - Add optimistic concurrency for human-review decisions.
+- Add retention policies, encryption, backups, and restore drills.
+- Encrypt sensitive checkpoint data and restrict checkpoint deserialization to safe types.
+- Add database migration tests against empty and previously deployed schemas.
 
 ### Agent safety
 - Treat customer text, retrieved documents, and tool output as untrusted data.
@@ -39,7 +43,7 @@ This project is being developed as a deployable application, not a chatbot sampl
 - Add bounded retries with exponential backoff and jitter for transient provider failures.
 - Add provider timeouts, circuit breakers, concurrency limits, and cost/token budgets.
 - Add traces, metrics, error reporting, and model/tool audit events.
-- Add load tests, dependency scanning, container scanning, secret scanning, and SBOM generation.
+- Add load tests, failure-injection tests, dependency scanning, container scanning, secret scanning, and SBOM generation.
 - Deploy with TLS, managed secrets, private database networking, backups, and alerts.
 
 ## Release gates
