@@ -17,7 +17,7 @@ This project is being developed as a deployable application, not a chatbot sampl
 - CORS origins are explicitly configured.
 - Docker Compose provides a local PostgreSQL-backed development environment.
 - Container runs as a non-root user and applies migrations on startup.
-- CI workflow is configured for lint and unit tests; its execution result still needs verification.
+- CI workflow now starts PostgreSQL 16, applies Alembic migrations, runs Ruff and executes unit/integration tests; its execution result still needs verification.
 
 ## Required before external production traffic
 
@@ -29,7 +29,7 @@ This project is being developed as a deployable application, not a chatbot sampl
 - Add rate limits, abuse controls, and authentication telemetry.
 
 ### Data and workflow durability
-- Add idempotency keys and deduplicate client retries and webhook/event delivery.
+- Tenant-scoped idempotency records now fingerprint request bodies, replay completed responses, reject mismatched-body key reuse, and use expiring processing leases for crash recovery. PostgreSQL integration tests are committed but must pass in CI before this is accepted as verified.\n- Add lease heartbeats or another concurrency mechanism for workflows that may exceed the five-minute lease; add retention/cleanup for old idempotency records.
 - Add optimistic concurrency for human-review decisions.
 - Add retention policies, encryption, backups, and restore drills.
 - Encrypt sensitive checkpoint data and restrict checkpoint deserialization to safe types.
@@ -50,7 +50,7 @@ This project is being developed as a deployable application, not a chatbot sampl
 - Deploy with TLS, managed secrets, private database networking, backups, and alerts.
 
 ## Release gates
-1. Unit and integration tests pass against real PostgreSQL.
+1. Unit and integration tests pass against real PostgreSQL, including concurrent idempotency requests, retries, lease recovery, and tenant isolation.
 2. Migrations apply cleanly to an empty database and a previous release.
 3. Authorization tests prove tenant isolation and role enforcement.
 4. Agent evals pass on a versioned adversarial and business-case dataset.
