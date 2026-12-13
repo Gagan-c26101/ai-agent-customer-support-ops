@@ -9,9 +9,9 @@ AgentOps AI is a production-oriented customer-support operations platform built 
 - **Agent orchestration:** LangGraph state graph with conditional routing.
 - **Durable workflow state:** PostgreSQL-backed LangGraph checkpointer in the API runtime.
 - **Backend:** FastAPI, Pydantic, Python 3.11+.
-- **Data layer:** PostgreSQL and SQLAlchemy async engine foundation.
+- **Data layer:** PostgreSQL persistence for support cases and audit events, with SQLAlchemy async sessions and Alembic migrations.
 - **Security:** service API-key protection, strict request validation, explicit CORS allowlist.
-- **Operations:** structured logs, request correlation IDs, health/readiness probes, Docker Compose and GitHub Actions CI.
+- **Operations:** structured logs, request correlation IDs, health/readiness probes, Docker Compose and a GitHub Actions CI workflow.
 - **Tools:** typed transaction/customer lookup tools using synthetic fixtures only.
 
 ## Workflow
