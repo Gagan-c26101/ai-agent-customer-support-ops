@@ -1,0 +1,20 @@
+from typing import Literal, TypedDict
+
+
+Channel = Literal["email", "live_chat", "web_form", "phone_follow_up"]
+
+
+class SupportState(TypedDict, total=False):
+    customer_id: str
+    message: str
+    channel: Channel
+    transaction_id: str | None
+    issue_type: str
+    transaction: dict
+    customer: dict
+    diagnosis: str
+    needs_human_review: bool
+    review_reason: str | None
+    response: str
+    status: str
+    error: str | None
