@@ -57,7 +57,7 @@ The demo database is intentionally mocked. Try transaction IDs `txn_1001`, `txn_
 
 ## Optional Gemini model
 
-Set `GEMINI_API_KEY` in `.env` to enable Gemini-assisted classification. Without it, the workflow uses a predictable local classifier so the demo and tests remain runnable.
+The current milestone uses a predictable local classifier so the workflow is fast, reproducible, and runnable without API keys. Gemini configuration is reserved for the upcoming model-assisted reasoning milestone; the key is not yet consumed by the current graph.
 
 ## Project structure
 
