@@ -79,3 +79,12 @@ async def test_tenant_key_rejects_malformed_key():
     with pytest.raises(HTTPException) as error:
         await security.require_tenant_context("not-a-key")
     assert error.value.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_scope_dependency_rejects_missing_permission():
+    dependency = security.require_scope("support:investigate")
+    auth = security.AuthContext(tenant_id="tenant-a", key_id=uuid4(), scopes=frozenset({"support:read"}))
+    with pytest.raises(HTTPException) as error:
+        await dependency(auth)
+    assert error.value.status_code == 403
