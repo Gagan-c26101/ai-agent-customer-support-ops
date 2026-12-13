@@ -9,8 +9,8 @@ AgentOps AI is a production-oriented customer-support operations platform built 
 - **Agent orchestration:** LangGraph state graph with conditional routing.
 - **Durable workflow state:** PostgreSQL-backed LangGraph checkpointer in the API runtime.
 - **Backend:** FastAPI, Pydantic, Python 3.11+.
-- **Data layer:** PostgreSQL persistence for support cases and audit events, with SQLAlchemy async sessions and Alembic migrations.
-- **Security:** service API-key protection, strict request validation, explicit CORS allowlist.
+- **Data layer:** PostgreSQL persistence for support cases, tenant identities, API keys and audit events, with SQLAlchemy async sessions and Alembic migrations.
+- **Security:** tenant-scoped API keys; SHA-256 digests at rest; scope-based authorization; key revocation and expiry fields; strict request validation; explicit CORS allowlist.
 - **Operations:** structured logs, request correlation IDs, health/readiness probes, Docker Compose and a GitHub Actions CI workflow.
 - **Tools:** typed transaction/customer lookup tools using synthetic fixtures only.
 
@@ -18,14 +18,16 @@ AgentOps AI is a production-oriented customer-support operations platform built 
 
 ```mermaid
 flowchart TD
-  A[Support request] --> B[Classify issue]
-  B --> C[Investigate with tools]
-  C --> D[Diagnose]
-  D --> E{Sensitive or uncertain?}
-  E -- Yes --> F[Human review]
-  E -- No --> G[Draft response]
-  F --> G
-  G --> H[Return response and status]
+  A[Support request] --> B[Authenticate tenant API key]
+  B --> C[Classify issue]
+  C --> D[Investigate with tools]
+  D --> E[Diagnose]
+  E --> F{Sensitive or uncertain?}
+  F -- Yes --> G[Human review]
+  F -- No --> H[Draft response]
+  G --> H
+  H --> I[Persist case and audit event]
+  I --> J[Return response and status]
 ```
 
 ## Run locally
@@ -37,26 +39,32 @@ cp .env.example .env
 docker compose up --build
 ```
 
-API docs: http://localhost:8000/docs
+Create a local tenant and API key. The plaintext key is printed once; keep it private.
 
-Health endpoints:
-- GET /health/live
-- GET /health/ready
+```bash
+docker compose exec api python -m scripts.create_tenant_key --tenant local-dev --name "Local Development"
+```
 
-The support endpoint requires the X-API-Key header. The local development key is configured in the environment template; replace it before sharing or deploying.
-
-Example:
+Use the printed key in the API request:
 
 ```bash
 curl -X POST http://localhost:8000/api/v1/support/investigate \
   -H 'Content-Type: application/json' \
-  -H 'X-API-Key: local-dev-key-change-me' \
+  -H 'X-API-Key: ak_<prefix>.<secret>' \
   -d '{
     "customer_id": "cus_1001",
     "message": "My payment was debited but my order is pending. txn_1001",
     "channel": "live_chat"
   }'
 ```
+
+API docs: http://localhost:8000/docs
+
+Health endpoints:
+- GET /health/live
+- GET /health/ready
+
+The support endpoint requires a tenant-scoped key with the `support:investigate` scope. API-key secrets are never stored in plaintext. Keys can be disabled or revoked in the database; an administrative key-management API is still a planned milestone.
 
 Synthetic transaction fixtures: txn_1001, txn_1002, txn_1003. No real payment system is connected and no refund or wallet mutation is possible.
 
@@ -79,14 +87,16 @@ app/
   core/         # Settings, security and structured logging
   db/           # Async database engine and SQLAlchemy models
   tools/        # Restricted support lookup tools
+migrations/     # Alembic schema history
+scripts/        # Operator bootstrap commands
 docs/           # Architecture and release-readiness criteria
 tests/          # Workflow and API tests
 ```
 
 ## Production roadmap
 
-1. Tenant-scoped identity, RBAC, API-key rotation and authorization tests.
-2. Support-case persistence, Alembic migrations and immutable audit trail.
+1. Tenant-scoped identity and authorization tests (initial API-key foundation committed).
+2. Idempotent request processing and transactionally consistent workflow persistence.
 3. MCP server for least-privilege support tools.
 4. LLM-backed reasoning with provider timeouts, budgets, retries and fallback.
 5. Human approval/resume API with concurrency controls.
