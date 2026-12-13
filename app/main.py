@@ -20,18 +20,21 @@ logger = structlog.get_logger()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    checkpointer_context = AsyncPostgresSaver.from_conn_string(settings.checkpoint_db_uri)
-    checkpointer = await checkpointer_context.__aenter__()
     try:
-        await checkpointer.setup()
-        app.state.support_graph = build_graph(checkpointer=checkpointer)
-        yield
+        async with AsyncPostgresSaver.from_conn_string(settings.checkpoint_db_uri) as checkpointer:
+            await checkpointer.setup()
+            app.state.support_graph = build_graph(checkpointer=checkpointer)
+            yield
     finally:
-        await checkpointer_context.__aexit__(None, None, None)
         await engine.dispose()
 
 
-app = FastAPI(title=settings.app_name, version="0.2.0", description="Secure, checkpointed LangGraph customer-support operations API", lifespan=lifespan)
+app = FastAPI(
+    title=settings.app_name,
+    version="0.2.0",
+    description="Secure, checkpointed LangGraph customer-support operations API",
+    lifespan=lifespan,
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.allowed_origins,
@@ -69,7 +72,12 @@ async def readiness():
     return {"status": "ready", "database": "connected"}
 
 
-@app.post("/api/v1/support/investigate", response_model=SupportResponse, dependencies=[Depends(require_api_key)], tags=["support"])
+@app.post(
+    "/api/v1/support/investigate",
+    response_model=SupportResponse,
+    dependencies=[Depends(require_api_key)],
+    tags=["support"],
+)
 async def investigate_support_case(payload: SupportRequest, request: Request):
     if len(payload.message) > settings.max_request_chars:
         raise HTTPException(status_code=413, detail="Support request is too large")
