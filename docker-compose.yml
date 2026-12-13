@@ -17,6 +17,7 @@ services:
     environment:
       APP_ENV: development
       API_KEY: ${API_KEY:-local-dev-key-change-me}
+      TENANT_ID: ${TENANT_ID:-local-dev}
       DATABASE_URL: postgresql+asyncpg://agentops:agentops@postgres:5432/agentops
       CHECKPOINT_DB_URI: postgresql://agentops:agentops@postgres:5432/agentops
       CORS_ORIGINS: http://localhost:3000
