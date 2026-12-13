@@ -3,7 +3,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
 from app.db.models import IdempotencyRecord, Tenant
 from app.db.session import SessionFactory
@@ -31,14 +31,11 @@ async def test_idempotency_replays_completed_response_and_rejects_body_change():
         assert cached is None
 
         async with SessionFactory() as session:
-            record = await session.get(
-                IdempotencyRecord,
-                (await session.scalar(
-                    __import__("sqlalchemy").select(IdempotencyRecord.id).where(
-                        IdempotencyRecord.tenant_id == tenant_id,
-                        IdempotencyRecord.idempotency_key == key,
-                    )
-                )),
+            record = await session.scalar(
+                select(IdempotencyRecord).where(
+                    IdempotencyRecord.tenant_id == tenant_id,
+                    IdempotencyRecord.idempotency_key == key,
+                )
             )
             assert record is not None
             record.status = "completed"
