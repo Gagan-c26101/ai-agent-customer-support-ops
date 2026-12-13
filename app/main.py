@@ -1,10 +1,10 @@
 from contextlib import asynccontextmanager
-from uuid import UUID, uuid4
+from uuid import uuid4
 
-import structlog
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+import structlog
 
 from app.agents.graph import build_graph
 from app.api.schemas import SupportRequest, SupportResponse
