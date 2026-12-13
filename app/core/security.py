@@ -8,7 +8,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import APIKeyHeader
 from sqlalchemy import select
 
-from app.db.models import TenantAPIKey
+from app.db.models import Tenant, TenantAPIKey
 from app.db.session import SessionFactory
 
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
@@ -30,7 +30,7 @@ def _unauthorized() -> HTTPException:
 
 
 async def require_tenant_context(provided_key: str | None = Depends(api_key_header)) -> AuthContext:
-    """Authenticate a tenant-scoped key; only a one-way digest is stored."""
+    """Authenticate an active tenant-scoped key; only a one-way digest is stored."""
     if not provided_key or not provided_key.startswith("ak_") or "." not in provided_key:
         raise _unauthorized()
 
@@ -40,10 +40,13 @@ async def require_tenant_context(provided_key: str | None = Depends(api_key_head
 
     async with SessionFactory() as session:
         result = await session.execute(
-            select(TenantAPIKey).where(
+            select(TenantAPIKey)
+            .join(Tenant, Tenant.id == TenantAPIKey.tenant_id)
+            .where(
                 TenantAPIKey.key_prefix == prefix,
                 TenantAPIKey.is_active.is_(True),
                 TenantAPIKey.revoked_at.is_(None),
+                Tenant.is_active.is_(True),
             )
         )
         key_record = result.scalar_one_or_none()
