@@ -9,9 +9,9 @@ AgentOps AI is a production-oriented customer-support operations platform built 
 - **Agent orchestration:** LangGraph state graph with conditional routing.
 - **Durable workflow state:** PostgreSQL-backed LangGraph checkpointer in the API runtime.
 - **Backend:** FastAPI, Pydantic, Python 3.11+.
-- **Data layer:** PostgreSQL persistence for support cases, tenant identities, API keys and audit events, with SQLAlchemy async sessions and Alembic migrations.
+- **Data layer:** PostgreSQL persistence for support cases, tenant identities, API keys, audit events and tenant-scoped idempotency records, with SQLAlchemy async sessions and Alembic migrations.
 - **Security:** tenant-scoped API keys; SHA-256 digests at rest; scope-based authorization; key revocation and expiry fields; strict request validation; explicit CORS allowlist.
-- **Operations:** structured logs, request correlation IDs, health/readiness probes, Docker Compose and a GitHub Actions CI workflow.
+- **Operations:** structured logs, request correlation IDs, health/readiness probes, Docker Compose and GitHub Actions CI with a PostgreSQL service.
 - **Tools:** typed transaction/customer lookup tools using synthetic fixtures only.
 
 ## Workflow
@@ -64,7 +64,7 @@ Health endpoints:
 - GET /health/live
 - GET /health/ready
 
-The support endpoint requires a tenant-scoped key with the `support:investigate` scope. API-key secrets are never stored in plaintext. Keys can be disabled or revoked in the database; an administrative key-management API is still a planned milestone.
+The support endpoint requires a tenant-scoped key with the `support:investigate` scope and an `Idempotency-Key` header. Reuse the same key for retries of the same request; a different body with the same key returns HTTP 409. A completed request replays its original response. A concurrent request is rejected while the first is processing. Expired processing leases can be reclaimed after a worker crash. API-key secrets are never stored in plaintext. Keys can be disabled or revoked in the database; an administrative key-management API is still a planned milestone.
 
 Synthetic transaction fixtures: txn_1001, txn_1002, txn_1003. No real payment system is connected and no refund or wallet mutation is possible.
 
