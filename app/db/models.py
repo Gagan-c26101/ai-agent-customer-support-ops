@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, Text, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -23,7 +23,7 @@ class TenantAPIKey(Base):
     __tablename__ = "tenant_api_keys"
     __table_args__ = (
         Index("ix_tenant_api_keys_tenant", "tenant_id"),
-        Index("ix_tenant_api_keys_prefix", "key_prefix", unique=True),
+        UniqueConstraint("key_prefix", name="uq_tenant_api_keys_key_prefix"),
     )
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
