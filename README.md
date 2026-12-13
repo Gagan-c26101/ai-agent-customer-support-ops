@@ -1,91 +1,100 @@
 # AgentOps AI — LangGraph Customer Support Operations
 
-An educational, portfolio-grade AI agent platform that investigates customer support requests, looks up payment transactions through tools, routes sensitive cases for human approval, and drafts channel-aware responses.
+AgentOps AI is a production-oriented customer-support operations platform built around **LangGraph**. It investigates support requests through controlled business tools, routes sensitive cases to human review, and maintains durable workflow state.
 
-> **Current milestone:** runnable LangGraph backend foundation. The project uses deterministic demo behavior when no model API key is configured, so you can run and test it without paid API access.
-
-## What this demonstrates
-
-- **LangGraph orchestration:** typed shared state, nodes, conditional routing, checkpointed conversations.
-- **Tool/function calling:** transaction and customer lookup tools.
-- **Multi-step workflow:** classify → investigate → diagnose → route → draft / human review.
-- **Human-in-the-loop:** refund and sensitive cases are held for review; the agent does not execute real refunds.
-- **Memory:** thread-level state checkpointing with an in-memory checkpointer for local development.
-- **Guardrails:** bounded input, safe mock data, no real payment mutations.
-- **Evaluation:** deterministic tests for routing and investigation outcomes.
-- **API:** FastAPI endpoint to run a support case.
+> **Status:** production foundation in active development. This release is not approved for real customer data or external production traffic. See [Production Readiness](docs/production-readiness.md).
 
 ## Architecture
+
+- **Agent orchestration:** LangGraph state graph with conditional routing.
+- **Durable workflow state:** PostgreSQL-backed LangGraph checkpointer in the API runtime.
+- **Backend:** FastAPI, Pydantic, Python 3.11+.
+- **Data layer:** PostgreSQL and SQLAlchemy async engine foundation.
+- **Security:** service API-key protection, strict request validation, explicit CORS allowlist.
+- **Operations:** structured logs, request correlation IDs, health/readiness probes, Docker Compose and GitHub Actions CI.
+- **Tools:** typed transaction/customer lookup tools using synthetic fixtures only.
+
+## Workflow
 
 ```mermaid
 flowchart TD
   A[Support request] --> B[Classify issue]
-  B --> C[Investigate]
+  B --> C[Investigate with tools]
   C --> D[Diagnose]
-  D --> E{Needs human approval?}
+  D --> E{Sensitive or uncertain?}
   E -- Yes --> F[Human review]
   E -- No --> G[Draft response]
   F --> G
-  G --> H[Return result]
+  G --> H[Return response and status]
 ```
 
-## Quick start
+## Run locally
 
-Requires Python 3.11+.
+Requires Docker and Docker Compose.
+
+```bash
+cp .env.example .env
+docker compose up --build
+```
+
+API docs: http://localhost:8000/docs
+
+Health endpoints:
+- GET /health/live
+- GET /health/ready
+
+The support endpoint requires the X-API-Key header. The local development key is configured in the environment template; replace it before sharing or deploying.
+
+Example:
+
+```bash
+curl -X POST http://localhost:8000/api/v1/support/investigate \
+  -H 'Content-Type: application/json' \
+  -H 'X-API-Key: local-dev-key-change-me' \
+  -d '{
+    "customer_id": "cus_1001",
+    "message": "My payment was debited but my order is pending. txn_1001",
+    "channel": "live_chat"
+  }'
+```
+
+Synthetic transaction fixtures: txn_1001, txn_1002, txn_1003. No real payment system is connected and no refund or wallet mutation is possible.
+
+## Run tests
 
 ```bash
 python -m venv .venv
-source .venv/bin/activate   # Windows: .venv\\Scripts\\activate
+source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env
-uvicorn app.main:app --reload
+pytest -q
+ruff check app tests
 ```
 
-Open http://127.0.0.1:8000/docs.
-
-### Example request
-
-```json
-{
-  "customer_id": "cus_1001",
-  "message": "My payment was debited but my order still says pending. Transaction txn_1001.",
-  "channel": "live_chat"
-}
-```
-
-The demo database is intentionally mocked. Try transaction IDs `txn_1001`, `txn_1002`, and `txn_1003`.
-
-## Optional Gemini model
-
-The current milestone uses a predictable local classifier so the workflow is fast, reproducible, and runnable without API keys. Gemini configuration is reserved for the upcoming model-assisted reasoning milestone; the key is not yet consumed by the current graph.
-
-## Project structure
+## Repository layout
 
 ```
 app/
-  api/                 # FastAPI routes and request/response schemas
-  agents/              # LangGraph state, nodes and graph
-  tools/               # Mock business tools exposed as LangChain tools
-  core/                # Settings
-tests/                 # Workflow tests
+  agents/       # LangGraph state, nodes and graph
+  api/          # FastAPI request and response schemas
+  core/         # Settings, security and structured logging
+  db/           # Async database engine and SQLAlchemy models
+  tools/        # Restricted support lookup tools
+docs/           # Architecture and release-readiness criteria
+tests/          # Workflow and API tests
 ```
 
-## Safety and scope
+## Production roadmap
 
-This repository is a portfolio demo, not a production payment processor. It uses synthetic records only. It never contacts a bank, changes a wallet, issues a refund, or performs a real payment action. Human review is required for sensitive actions.
+1. Tenant-scoped identity, RBAC, API-key rotation and authorization tests.
+2. Support-case persistence, Alembic migrations and immutable audit trail.
+3. MCP server for least-privilege support tools.
+4. LLM-backed reasoning with provider timeouts, budgets, retries and fallback.
+5. Human approval/resume API with concurrency controls.
+6. Long-term memory with tenant boundaries and retention controls.
+7. Adversarial evaluation, prompt-injection defenses and PII controls.
+8. Observability, load/failure testing, container security and staging deployment.
+9. Next.js operations dashboard.
 
-## Roadmap
+## Safety
 
-- [x] LangGraph state machine and conditional routing
-- [x] Transaction/customer lookup tools
-- [x] Human-review branch and channel-aware draft
-- [x] FastAPI endpoint and deterministic tests
-- [ ] Persistent PostgreSQL checkpointer and long-term customer memory
-- [ ] MCP server exposing support tools
-- [ ] Frontend operations dashboard (Next.js)
-- [ ] Evaluation dataset, tracing and guardrail metrics
-- [ ] Docker Compose and CI pipeline
-
-## License
-
-MIT
+This is not a payment processor. It must not be connected to real customer/payment data until the release gates in docs/production-readiness.md have been completed and independently reviewed.
