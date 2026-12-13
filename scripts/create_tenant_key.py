@@ -9,8 +9,6 @@ import hashlib
 import secrets
 import string
 
-from sqlalchemy import select
-
 from app.db.models import Tenant, TenantAPIKey
 from app.db.session import SessionFactory
 
