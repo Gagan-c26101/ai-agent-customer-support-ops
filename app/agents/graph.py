@@ -1,4 +1,4 @@
-from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 
 from app.agents.nodes import (
@@ -8,7 +8,7 @@ from app.agents.state import SupportState
 
 
 def build_graph(checkpointer=None):
-    """Production injects AsyncPostgresSaver; tests may use InMemorySaver."""
+    """Production injects AsyncPostgresSaver; tests may use MemorySaver."""
     workflow = StateGraph(SupportState)
     workflow.add_node("classify", classify_issue)
     workflow.add_node("investigate", investigate)
@@ -23,4 +23,4 @@ def build_graph(checkpointer=None):
     })
     workflow.add_edge("human_review", "draft_response")
     workflow.add_edge("draft_response", END)
-    return workflow.compile(checkpointer=checkpointer or InMemorySaver())
+    return workflow.compile(checkpointer=checkpointer or MemorySaver())
