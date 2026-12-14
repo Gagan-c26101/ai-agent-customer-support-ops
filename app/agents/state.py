@@ -21,6 +21,9 @@ class SupportState(TypedDict, total=False):
     diagnosis: str
     needs_human_review: bool
     review_reason: str | None
+    review_decision: str | None
+    review_note: str | None
+    reviewer_id: str | None
     response: str
     status: str
     error: str | None
