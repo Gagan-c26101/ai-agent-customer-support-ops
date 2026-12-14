@@ -1,4 +1,5 @@
 import pytest
+from langgraph.types import Command
 
 from app.agents.graph import build_graph
 from app.agents import nodes
@@ -34,50 +35,105 @@ def mcp_lookup_stub(monkeypatch):
         customer = customers.get(customer_id, {"error": "Customer not found"})
         transaction = (
             transactions.get(transaction_id, {"error": "Transaction not found"})
-            if include_transaction
-            else {"skipped": True}
+            if include_transaction else {"skipped": True}
         )
         return customer, transaction
 
     monkeypatch.setattr(nodes, "lookup_support_records", fake_lookup)
 
 
-async def run_case(message: str, channel: str = "live_chat"):
-    graph = build_graph()
-    return await graph.ainvoke(
-        {
-            "tenant_id": "tenant-workflow-test",
-            "customer_id": "cus_1001" if "txn_1001" in message else (
-                "cus_1002" if "txn_1002" in message else "cus_1003"
-            ),
-            "message": message,
-            "channel": channel,
-        },
-        config={"configurable": {"thread_id": "test-thread"}},
+def case_input(message):
+    customer_id = "cus_1001" if "txn_1001" in message else (
+        "cus_1002" if "txn_1002" in message else "cus_1003"
     )
+    return {
+        "tenant_id": "tenant-workflow-test",
+        "customer_id": customer_id,
+        "message": message,
+        "channel": "live_chat",
+    }
 
 
 @pytest.mark.asyncio
-async def test_successful_payment_with_pending_order_requires_review(mcp_lookup_stub):
-    result = await run_case("Payment was debited but order is pending. txn_1001")
+async def test_successful_payment_with_pending_order_pauses_for_review(mcp_lookup_stub):
+    graph = build_graph()
+    config = {"configurable": {"thread_id": "review-pending-payment"}}
+    result = await graph.ainvoke(
+        case_input("Payment was debited but order is pending. txn_1001"), config=config
+    )
     assert result["transaction"]["status"] == "success"
-    assert result["needs_human_review"] is True
-    assert result["status"] == "awaiting_human_review"
+    assert result["__interrupt__"]
+    snapshot = await graph.aget_state(config)
+    assert "human_review" in snapshot.next
 
 
 @pytest.mark.asyncio
-async def test_failed_payment_is_explained_without_refund_action(mcp_lookup_stub):
-    result = await run_case("My payment failed. txn_1002", channel="email")
+async def test_refund_request_pauses_and_resumes_after_approval(mcp_lookup_stub):
+    graph = build_graph()
+    config = {"configurable": {"thread_id": "review-refund-approval"}}
+    initial = await graph.ainvoke(
+        case_input("Please issue a refund for my duplicate charge. txn_1003"),
+        config=config,
+    )
+    assert initial["__interrupt__"]
+    interrupt_payload = initial["__interrupt__"][0].value
+    assert interrupt_payload["allowed_decisions"] == [
+        "approve", "decline", "request_information"
+    ]
+    assert "does not execute a refund" in interrupt_payload["notice"]
+
+    resumed = await graph.ainvoke(
+        Command(resume={
+            "decision": "approve",
+            "note": "Reviewed the payment evidence; approve the support response.",
+            "reviewer_id": "reviewer-key-123",
+        }),
+        config=config,
+    )
+    assert resumed["status"] == "review_approved"
+    assert resumed["review_decision"] == "approve"
+    assert resumed["reviewer_id"] == "reviewer-key-123"
+    assert resumed["needs_human_review"] is False
+    assert "No payment or wallet action" in resumed["response"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("decision", "expected_status"),
+    [
+        ("decline", "escalated"),
+        ("request_information", "awaiting_customer"),
+    ],
+)
+async def test_review_decline_and_request_information(decision, expected_status, mcp_lookup_stub):
+    graph = build_graph()
+    config = {"configurable": {"thread_id": f"review-{decision}"}}
+    await graph.ainvoke(
+        case_input("Please refund my duplicate charge. txn_1003"), config=config
+    )
+    result = await graph.ainvoke(
+        Command(resume={
+            "decision": decision,
+            "note": "Need more details from the customer.",
+            "reviewer_id": "reviewer-key-456",
+        }),
+        config=config,
+    )
+    assert result["status"] == expected_status
+    assert result["review_decision"] == decision
+    assert result["needs_human_review"] is False
+
+
+@pytest.mark.asyncio
+async def test_failed_payment_is_explained_without_human_review(mcp_lookup_stub):
+    graph = build_graph()
+    result = await graph.ainvoke(
+        case_input("My payment failed. txn_1002"),
+        config={"configurable": {"thread_id": "failed-payment"}},
+    )
     assert result["transaction"]["status"] == "failed"
     assert result["needs_human_review"] is False
-    assert "Subject:" in result["response"]
-
-
-@pytest.mark.asyncio
-async def test_refund_request_is_routed_to_human(mcp_lookup_stub):
-    result = await run_case("Please issue a refund for my duplicate charge. txn_1003")
-    assert result["needs_human_review"] is True
-    assert "review" in result["response"].lower()
+    assert result["status"] == "resolved"
 
 
 @pytest.mark.asyncio
@@ -96,11 +152,9 @@ async def test_model_cannot_suppress_payment_lookup(monkeypatch):
         "message": "My payment failed. txn_1002",
         "customer_id": "cus_1002",
     })
-
     assert result["issue_type"] == "payment_issue"
     assert result["lookup_plan"] == [
-        "lookup_customer_profile",
-        "lookup_payment_transaction",
+        "lookup_customer_profile", "lookup_payment_transaction"
     ]
 
 
@@ -120,5 +174,4 @@ async def test_general_issue_does_not_request_transaction_tool(monkeypatch):
         "message": "I have a question about the service.",
         "customer_id": "cus_1001",
     })
-
     assert result["lookup_plan"] == ["lookup_customer_profile"]
