@@ -1,4 +1,5 @@
-from datetime import datetime\nfrom typing import Literal
+from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -33,6 +34,7 @@ class SupportResponse(BaseModel):
     confidence: float = 0.5
     case_summary: str = ""
     model_provider: str = "deterministic"
+    memory_context: list[dict] = Field(default_factory=list)
 
 
 class HumanReviewRequest(BaseModel):
@@ -54,6 +56,7 @@ class CustomerMemoryWrite(BaseModel):
     value: str = Field(min_length=2, max_length=500)
     consent_confirmed: bool
     consent_note: str = Field(default="", max_length=200)
+    expires_in_days: int = Field(default=30, ge=1, le=90)
 
     @field_validator("value")
     @classmethod
