@@ -37,8 +37,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.5.0",
-    description="Tenant-scoped, checkpointed LangGraph customer-support operations API",
+    version="0.6.0",
+    description="Tenant-scoped LangGraph support operations with bounded structured LLM assessment",
     lifespan=lifespan,
 )
 app.add_middleware(
@@ -168,10 +168,14 @@ async def investigate_support_case(
         if cached_response is not None:
             return SupportResponse.model_validate(cached_response)
 
-        # A stable case ID also gives retries the same tenant-namespaced graph thread.
         thread_id = f"{auth.tenant_id}:{case_id}"
         result = await request.app.state.support_graph.ainvoke(
-            {"tenant_id": auth.tenant_id, "customer_id": payload.customer_id, "message": payload.message, "channel": payload.channel},
+            {
+                "tenant_id": auth.tenant_id,
+                "customer_id": payload.customer_id,
+                "message": payload.message,
+                "channel": payload.channel,
+            },
             config={"configurable": {"thread_id": thread_id}},
         )
         response = SupportResponse(
@@ -183,6 +187,10 @@ async def investigate_support_case(
             needs_human_review=result.get("needs_human_review", False),
             review_reason=result.get("review_reason"),
             transaction=result.get("transaction", {}),
+            priority=result.get("priority", "normal"),
+            confidence=result.get("confidence", 0.5),
+            case_summary=result.get("case_summary", ""),
+            model_provider=result.get("model_provider", "deterministic"),
         )
         response_json = response.model_dump(mode="json")
 
@@ -217,6 +225,8 @@ async def investigate_support_case(
                 resource_id=str(case_id),
                 event_metadata={
                     "issue_type": result.get("issue_type"),
+                    "priority": result.get("priority"),
+                    "model_provider": result.get("model_provider", "deterministic"),
                     "status": result.get("status", "unknown"),
                     "needs_human_review": result.get("needs_human_review", False),
                     "request_id": request.state.request_id,
