@@ -96,3 +96,24 @@ class AuditEvent(Base):
     resource_id: Mapped[str] = mapped_column(String(64), nullable=False)
     event_metadata: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+
+class CustomerMemory(Base):
+    __tablename__ = "customer_memories"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "customer_id", "memory_key", name="uq_customer_memory_tenant_customer_key"),
+        Index("ix_customer_memory_lookup", "tenant_id", "customer_id", "expires_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    tenant_id: Mapped[str] = mapped_column(String(120), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    customer_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    memory_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    category: Mapped[str] = mapped_column(String(40), nullable=False)
+    value: Mapped[str] = mapped_column(String(500), nullable=False)
+    consented_by: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    consent_note: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
