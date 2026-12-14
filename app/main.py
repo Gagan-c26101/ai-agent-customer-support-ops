@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Path, Request
 from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.types import Command
@@ -13,11 +13,11 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 import structlog
 
 from app.agents.graph import build_graph
-from app.api.schemas import HumanReviewRequest, SupportRequest, SupportResponse
+from app.api.schemas import (\n    CustomerMemoryItem, CustomerMemoryWrite, HumanReviewRequest, SupportRequest, SupportResponse,\n)
 from app.core.config import settings
 from app.core.logging import configure_logging
 from app.core.security import AuthContext, require_scope
-from app.db.models import AuditEvent, IdempotencyRecord, SupportCase
+from app.db.models import AuditEvent, IdempotencyRecord, SupportCase\nfrom app.tools.customer_memory import (\n    delete_customer_memory, get_customer_memory_context, save_customer_memory,\n)
 from app.db.session import SessionFactory, engine
 
 configure_logging()
