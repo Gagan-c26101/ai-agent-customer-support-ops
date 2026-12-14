@@ -12,8 +12,8 @@ AgentOps AI is a production-oriented customer-support operations platform built 
 - **Tool control:** the application selects from an explicit read-only MCP allowlist. The model has no tool handles and cannot choose tenant identity or invoke payment mutations.
 - **Durable workflow state:** PostgreSQL-backed LangGraph checkpointer; sensitive cases pause with `interrupt()` and resume with an authenticated reviewer `Command`.
 - **Backend:** FastAPI, Pydantic, Python 3.11+.
-- **Data layer:** PostgreSQL persistence for support cases, reviewer decisions, tenant identities, API keys, audit events and tenant-scoped idempotency records.
-- **Security:** tenant-scoped API keys; SHA-256 digests at rest; scope-based authorization; key revocation and expiry fields; strict request validation; explicit CORS allowlist.
+- **Data layer:** PostgreSQL persistence for support cases, reviewer decisions, tenant identities, API keys, consented customer memory, audit events and tenant-scoped idempotency records.
+- **Security:** tenant-scoped API keys; SHA-256 digests at rest; scope-based authorization; key revocation and expiry fields; explicit consent and bounded retention for customer memory; strict request validation; explicit CORS allowlist.
 - **MCP integration:** dedicated FastMCP stdio subprocess per request, bound to authenticated tenant identity; tool calls are audited and read-only.
 - **Operations:** structured logs, request correlation IDs, health/readiness probes, Docker Compose and GitHub Actions CI.
 - **Current data:** synthetic customer and transaction fixtures only.
@@ -152,7 +152,7 @@ tests/          # Workflow, provider and API tests
 3. Tenant-bound MCP server/client integration and audited read-only tools.
 4. **LLM assessment:** optional Gemini structured output, bounded retries/timeouts, deterministic fallback and application-owned tool allowlist.
 5. **Human review:** durable LangGraph pause/resume, tenant-scoped reviewer authorization, decision persistence and audit trail.
-6. Long-term memory with tenant boundaries and retention controls.
+6. **Customer memory:** consent-gated, tenant/customer-scoped memory with read/write/delete scopes, audit events and expiry filtering.
 7. Versioned adversarial and business-case evaluations, PII redaction and policy tests.
 8. Observability, load/failure testing, container/dependency security and staging deployment.
 9. Next.js operations dashboard.
