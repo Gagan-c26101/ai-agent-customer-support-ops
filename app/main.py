@@ -13,11 +13,16 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 import structlog
 
 from app.agents.graph import build_graph
-from app.api.schemas import (\n    CustomerMemoryItem, CustomerMemoryWrite, HumanReviewRequest, SupportRequest, SupportResponse,\n)
+from app.api.schemas import (
+    CustomerMemoryItem, CustomerMemoryWrite, HumanReviewRequest, SupportRequest, SupportResponse,
+)
 from app.core.config import settings
 from app.core.logging import configure_logging
 from app.core.security import AuthContext, require_scope
-from app.db.models import AuditEvent, IdempotencyRecord, SupportCase\nfrom app.tools.customer_memory import (\n    delete_customer_memory, get_customer_memory_context, save_customer_memory,\n)
+from app.db.models import AuditEvent, IdempotencyRecord, SupportCase
+from app.tools.customer_memory import (
+    delete_customer_memory, get_customer_memory_context, save_customer_memory,
+)
 from app.db.session import SessionFactory, engine
 
 configure_logging()
@@ -157,6 +162,7 @@ def response_from_state(case_id: UUID, thread_id: str, result: dict, pending: bo
         confidence=result.get("confidence", 0.5),
         case_summary=result.get("case_summary", ""),
         model_provider=result.get("model_provider", "deterministic"),
+        memory_context=result.get("memory_context", []),
     )
 
 
