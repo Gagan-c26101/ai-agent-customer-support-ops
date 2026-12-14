@@ -1,49 +1,41 @@
 # MCP Support Tools
 
-AgentOps exposes a small MCP server for support-system lookups.
+AgentOps exposes tenant-bound support lookup tools over the Model Context Protocol (MCP).
+
+## Runtime integration
+
+The authenticated API passes its tenant ID into LangGraph state. The investigation node launches a dedicated FastMCP stdio subprocess for that request. The subprocess receives the tenant ID from trusted server-side configuration; tenant identity is never a model-controlled tool argument.
+
+The client invokes these MCP tools:
+- `lookup_customer_profile(customer_id)`
+- `lookup_payment_transaction(transaction_id, customer_id)`
+
+The client enforces a 20-second operation timeout and closes the subprocess after the request. MCP tool results are converted into the graph's normalized customer and transaction records. Tool failures fail the investigation; the API returns its normal retryable workflow error.
 
 ## Security model
 
-- Uses the standalone FastMCP Python package and the MCP stdio transport.
-- Run one MCP process per tenant. Set MCP_TENANT_ID to an existing tenant ID.
-- The tenant ID is process configuration, not a tool argument supplied by the model.
+- Uses FastMCP's stdio transport; no unauthenticated network MCP endpoint is exposed.
+- One tenant-bound subprocess per investigation request. The tenant ID comes only from the authenticated API key context.
 - Every tool call verifies that the configured tenant exists and is active.
 - Each invocation writes an audit event to PostgreSQL.
-- Transaction lookups require both transaction ID and customer ID to reduce accidental cross-customer disclosure.
+- Transaction lookups require both transaction ID and customer ID.
 - Tools are read-only and use synthetic fixtures. No refunds, payments, account changes, or wallet mutations are exposed.
-- Do not expose this stdio process through an unauthenticated network bridge. For remote MCP, add authenticated Streamable HTTP transport and per-request credential validation before deployment.
+- The fixture data is currently shared demo data. Tenant-bound process identity and audit attribution do **not** constitute production row-level tenant data isolation.
+- Do not deploy real customer data until tenant-filtered data repositories and database-enforced isolation are implemented and reviewed.
 
-## Install and run
+## Local run
 
-Install project dependencies, ensure PostgreSQL is running and migrations have been applied, then create a tenant using the existing bootstrap script.
+Start PostgreSQL and apply migrations, then create a tenant using the bootstrap script. Set:
 
     export DATABASE_URL=postgresql+asyncpg://agentops:agentops@localhost:5432/agentops
     export MCP_TENANT_ID=local-dev
+
+Run the server directly for MCP Inspector/manual testing:
+
     python -m app.mcp_server
 
-The process speaks MCP over stdio. Connect it from an MCP host using the command and working directory configured for this repository.
+The API integration starts the same server as a subprocess automatically; the standalone MCP process is not required when using the API.
 
-Example client configuration:
+## Testing
 
-    {
-      "mcpServers": {
-        "agentops-support": {
-          "command": "python",
-          "args": ["-m", "app.mcp_server"],
-          "cwd": "/absolute/path/to/ai-agent-customer-support-ops",
-          "env": {
-            "DATABASE_URL": "postgresql+asyncpg://agentops:agentops@localhost:5432/agentops",
-            "MCP_TENANT_ID": "local-dev"
-          }
-        }
-      }
-    }
-
-## Tools
-
-| Tool | Inputs | Behavior |
-|---|---|---|
-| lookup_customer_profile | customer_id | Returns a synthetic customer profile |
-| lookup_payment_transaction | transaction_id, customer_id | Returns a transaction only if both IDs match |
-
-The current LangGraph workflow still uses its existing in-process lookup functions. Wiring the graph to an MCP client is the next integration step; this milestone creates and documents the separately runnable MCP server first.
+The CI suite exercises the FastMCP client/server stdio session against PostgreSQL, verifies audit events, and checks that a transaction belonging to another customer is not returned.
