@@ -32,7 +32,7 @@ async def create_tenant_key(tenant_id: str, display_name: str) -> str:
             tenant_id=tenant_id,
             key_prefix=prefix,
             key_hash=digest,
-            scopes=["support:investigate"],
+            scopes=["support:investigate", "support:review"],
         ))
         await session.commit()
     return plaintext
