@@ -1,4 +1,5 @@
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -19,6 +20,7 @@ class SupportRequest(BaseModel):
 
 class SupportResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    case_id: UUID | None = None
     thread_id: str
     issue_type: str
     diagnosis: str
@@ -31,3 +33,14 @@ class SupportResponse(BaseModel):
     confidence: float = 0.5
     case_summary: str = ""
     model_provider: str = "deterministic"
+
+
+class HumanReviewRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    decision: Literal["approve", "decline", "request_information"]
+    note: str = Field(default="", max_length=2000)
+
+    @field_validator("note")
+    @classmethod
+    def normalize_note(cls, value: str) -> str:
+        return value.strip()
