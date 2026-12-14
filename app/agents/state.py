@@ -18,6 +18,7 @@ class SupportState(TypedDict, total=False):
     lookup_plan: list[str]
     transaction: dict
     customer: dict
+    memory_context: list[dict]
     diagnosis: str
     needs_human_review: bool
     review_reason: str | None
