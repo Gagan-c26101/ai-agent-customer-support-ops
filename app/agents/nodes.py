@@ -1,5 +1,7 @@
 import re
 
+from langgraph.types import interrupt
+
 from app.agents.assessment import assess_case, deterministic_assessment
 from app.agents.state import SupportState
 from app.tools.mcp_client import lookup_support_records
@@ -11,19 +13,10 @@ async def classify_issue(state: SupportState) -> dict:
     match = re.search(r"\btxn_[0-9]+\b", message, re.IGNORECASE)
     baseline = deterministic_assessment(message)
     assessment = await assess_case(message)
-
-    # Deterministic money/account signals take precedence over model classification.
-    issue_type = (
-        baseline.issue_type
-        if baseline.issue_type != "general_support"
-        else assessment.issue_type
-    )
-
-    # Tool selection is deterministic and allowlisted; model output cannot invoke tools.
+    issue_type = baseline.issue_type if baseline.issue_type != "general_support" else assessment.issue_type
     lookup_plan = ["lookup_customer_profile"]
     if match and baseline.issue_type in {"payment_issue", "refund_or_duplicate_charge"}:
         lookup_plan.append("lookup_payment_transaction")
-
     return {
         "issue_type": issue_type,
         "transaction_id": match.group(0) if match else None,
@@ -36,7 +29,6 @@ async def classify_issue(state: SupportState) -> dict:
 
 
 async def investigate(state: SupportState) -> dict:
-    """Investigate through the tenant-bound MCP server using an app-owned tool plan."""
     customer, transaction = await lookup_support_records(
         tenant_id=state["tenant_id"],
         customer_id=state["customer_id"],
@@ -72,16 +64,36 @@ def route_for_review(state: SupportState) -> str:
 
 
 def human_review(state: SupportState) -> dict:
-    if state.get("issue_type") == "refund_or_duplicate_charge":
-        reason = "Sensitive refund/duplicate-charge request"
-    elif state.get("priority") == "critical":
-        reason = "Critical-priority case requires an operations review"
-    else:
-        reason = "Payment reconciliation requires an operations review"
+    """Pause the graph until an authenticated reviewer explicitly resumes it."""
+    reason = (
+        "Sensitive refund/duplicate-charge request"
+        if state.get("issue_type") == "refund_or_duplicate_charge"
+        else "Critical-priority case requires an operations review"
+        if state.get("priority") == "critical"
+        else "Payment reconciliation requires an operations review"
+    )
+    decision = interrupt({
+        "type": "human_review_required",
+        "reason": reason,
+        "issue_type": state.get("issue_type"),
+        "priority": state.get("priority"),
+        "summary": state.get("case_summary"),
+        "diagnosis": state.get("diagnosis"),
+        "transaction": state.get("transaction", {}),
+        "allowed_decisions": ["approve", "decline", "request_information"],
+        "notice": "Approval authorizes the support response workflow only. It does not execute a refund, payment, or wallet change.",
+    })
     return {
-        "needs_human_review": True,
         "review_reason": reason,
-        "status": "awaiting_human_review",
+        "review_decision": decision["decision"],
+        "review_note": decision.get("note", ""),
+        "reviewer_id": decision["reviewer_id"],
+        "needs_human_review": False,
+        "status": {
+            "approve": "review_approved",
+            "decline": "escalated",
+            "request_information": "awaiting_customer",
+        }[decision["decision"]],
     }
 
 
@@ -89,8 +101,15 @@ def draft_response(state: SupportState) -> dict:
     channel = state.get("channel", "live_chat")
     tx = state.get("transaction", {})
     greeting = f"Hello {state.get('customer', {}).get('name', 'there')},"
-    if state.get("needs_human_review"):
-        body = f"We've sent this case to our support operations team for review. {state.get('diagnosis', '')} We will update you after the review."
+    decision = state.get("review_decision")
+    if decision == "approve":
+        body = f"Our support operations reviewer has reviewed this case and approved the next support step. {state.get('diagnosis', '')} No payment or wallet action has been performed."
+    elif decision == "decline":
+        body = f"Our reviewer has escalated this case to a specialist team for further investigation. {state.get('diagnosis', '')} We will update you when the investigation is complete."
+    elif decision == "request_information":
+        body = f"We need a little more information before we can continue. {state.get('review_note') or state.get('diagnosis', '')} Please reply with the requested details."
+    elif state.get("needs_human_review"):
+        body = f"This case is awaiting review by our support operations team. {state.get('diagnosis', '')}"
     elif tx.get("status") == "failed":
         body = f"Our records show that transaction {tx.get('transaction_id')} failed. {state.get('diagnosis', '')} If an amount was debited, please share the bank reference so the team can verify it."
     else:
