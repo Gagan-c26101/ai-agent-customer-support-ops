@@ -10,9 +10,9 @@ AgentOps AI is a production-oriented customer-support operations platform built 
 - **Structured reasoning:** optional Gemini assessment using a strict Pydantic schema for issue type, priority, confidence and summary.
 - **Resilience:** provider calls have a configurable timeout, at most three attempts, and a deterministic fallback. Gemini is disabled by default.
 - **Tool control:** the application selects from an explicit read-only MCP allowlist. The model has no tool handles and cannot choose tenant identity or invoke payment mutations.
-- **Durable workflow state:** PostgreSQL-backed LangGraph checkpointer in the API runtime.
+- **Durable workflow state:** PostgreSQL-backed LangGraph checkpointer; sensitive cases pause with `interrupt()` and resume with an authenticated reviewer `Command`.
 - **Backend:** FastAPI, Pydantic, Python 3.11+.
-- **Data layer:** PostgreSQL persistence for support cases, tenant identities, API keys, audit events and tenant-scoped idempotency records.
+- **Data layer:** PostgreSQL persistence for support cases, reviewer decisions, tenant identities, API keys, audit events and tenant-scoped idempotency records.
 - **Security:** tenant-scoped API keys; SHA-256 digests at rest; scope-based authorization; key revocation and expiry fields; strict request validation; explicit CORS allowlist.
 - **MCP integration:** dedicated FastMCP stdio subprocess per request, bound to authenticated tenant identity; tool calls are audited and read-only.
 - **Operations:** structured logs, request correlation IDs, health/readiness probes, Docker Compose and GitHub Actions CI.
@@ -28,9 +28,10 @@ flowchart TD
   D --> E[Read-only MCP lookups]
   E --> F[Diagnose]
   F --> G{Sensitive or critical?}
-  G -- Yes --> H[Human review]
+  G -- Yes --> H[Pause at human review checkpoint]
   G -- No --> I[Draft response]
-  H --> I
+  H --> K[Reviewer authenticates and decides]
+  K --> I
   I --> J[Persist case, response and audit event]
 ```
 
@@ -89,6 +90,23 @@ Health endpoints:
 
 The support endpoint requires a tenant-scoped key with the `support:investigate` scope and an `Idempotency-Key` header. Reuse the same key for retries of the same request; a different body with the same key returns HTTP 409. A completed request replays its original response. A concurrent request is rejected while the first is processing. Expired processing leases can be reclaimed after a worker crash. API-key secrets are never stored in plaintext. Keys can be disabled or revoked in the database; an administrative key-management API is still planned.
 
+### Human review and resume
+
+Sensitive cases (refund/duplicate-charge requests, critical-priority cases, and successful payments whose orders remain pending) pause at a durable LangGraph checkpoint. The investigation response returns a `case_id`, `status: awaiting_human_review`, and `needs_human_review: true`. It does not generate a final customer reply before review.
+
+A reviewer must authenticate with a tenant key that has the `support:review` scope. Bootstrap-created local keys include both `support:investigate` and `support:review`; production deployments should issue separate reviewer keys and restrict them to authorized staff.
+
+Resume a paused case:
+
+```bash
+curl -X POST http://localhost:8000/api/v1/support/cases/<CASE_UUID>/review \\
+  -H 'Content-Type: application/json' \\
+  -H 'X-API-Key: <REVIEWER_API_KEY>' \\
+  -d '{"decision":"approve","note":"Evidence checked; approve the support response."}'
+```
+
+Allowed decisions are `approve`, `decline`, and `request_information`. The reviewer identity, decision, timestamp and note are persisted with an audit event. The original idempotent response cache is refreshed after review. A second review attempt receives HTTP 409. Approval authorizes only the support-response workflow; it never triggers a refund, payment, or wallet mutation. `request_information` marks the case `awaiting_customer`; a customer-reply/resume endpoint remains future work.
+
 ## MCP tools
 
 The MCP server uses stdio and is deliberately not exposed as an unauthenticated HTTP endpoint. It is configured for one tenant process at a time. Available tools:
@@ -133,7 +151,7 @@ tests/          # Workflow, provider and API tests
 2. Idempotent request processing and transactionally consistent workflow persistence.
 3. Tenant-bound MCP server/client integration and audited read-only tools.
 4. **LLM assessment:** optional Gemini structured output, bounded retries/timeouts, deterministic fallback and application-owned tool allowlist.
-5. Human approval/resume API with concurrency controls.
+5. **Human review:** durable LangGraph pause/resume, tenant-scoped reviewer authorization, decision persistence and audit trail.
 6. Long-term memory with tenant boundaries and retention controls.
 7. Versioned adversarial and business-case evaluations, PII redaction and policy tests.
 8. Observability, load/failure testing, container/dependency security and staging deployment.
