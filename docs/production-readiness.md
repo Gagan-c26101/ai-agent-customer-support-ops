@@ -19,9 +19,14 @@ This project is being developed as a deployable application, not a chatbot sampl
 - Docker Compose provides a local PostgreSQL-backed development environment.
 - Container runs as a non-root user and applies migrations on startup.
 - MCP server exposes two read-only synthetic lookup tools over stdio, binds tenant identity to process configuration, checks active tenant status and writes tool-call audit events.
-- LangGraph investigation calls those tools through a FastMCP client. The client launches a dedicated tenant-bound stdio subprocess per request, applies a 20-second timeout, and closes the subprocess after use.
+- LangGraph investigation calls MCP through a FastMCP client. The client launches a dedicated tenant-bound stdio subprocess per request, applies a 20-second timeout, and closes the subprocess after use.
 - PostgreSQL-backed MCP integration tests verify the stdio protocol, tool results, customer/transaction matching and audit events.
-- CI workflow starts PostgreSQL 16, applies Alembic migrations, runs Ruff and executes unit/integration tests. The latest recorded CI run for the foundation completed successfully.
+- Optional Gemini structured assessment is integrated through LangChain using a strict Pydantic schema (issue type, priority, confidence and summary).
+- Gemini calls use a bounded timeout and configurable maximum of three attempts; provider initialization, timeout, provider and validation failures fall back to deterministic classification.
+- Gemini is disabled by default and requires an explicit provider setting and API key.
+- Model input treats customer text as untrusted data. The model has no MCP tools; an application-owned allowlist selects read-only lookups, while sensitive refund and critical-priority escalation remain enforced by application code.
+- Provider selection and assessment metadata are included in the API response and case audit event.
+- Unit tests cover deterministic classification, structured assessment, prompt-injection framing, provider timeout, retry exhaustion and disabled-provider behavior.
 
 ## Required before external production traffic
 
@@ -41,19 +46,21 @@ This project is being developed as a deployable application, not a chatbot sampl
 - Add database migration tests against empty and previously deployed schemas.
 - Validate recovery when LangGraph checkpoints and application database commits diverge; current idempotency does not provide true exactly-once execution.
 
-### Agent safety
+### Agent safety and evaluation
+- Build a versioned evaluation dataset covering business cases, ambiguity, adversarial prompt injection, multilingual messages, tool-selection correctness and escalation precision/recall.
+- Measure model accuracy, deterministic-fallback quality, false escalations and missed escalations against an agreed baseline.
+- Add PII detection/redaction and explicit policy checks before sending support text to an external model.
+- Review Gemini data handling, retention, regional processing, contractual terms and account configuration before enabling it for any real customer data.
 - Treat customer text, retrieved documents and tool output as untrusted data.
-- Use strict typed tool inputs and least-privilege tool permissions.
 - Keep payment/refund execution outside the agent; require a separately authenticated approval service.
-- Add prompt-injection tests, PII redaction, output validation and policy checks.
 - Never expose secrets, internal prompts or other tenants' records to the model.
 
 ### Reliability and operations
-- Add bounded retries with exponential backoff and jitter for transient provider failures.
-- Add provider timeouts, circuit breakers, concurrency limits and cost/token budgets.
+- Add circuit breakers, provider concurrency limits, token/cost budgets and exponential backoff with jitter.
 - Add traces, metrics, error reporting and model/tool audit events.
 - Add load tests, failure-injection tests, dependency scanning, container scanning, secret scanning and SBOM generation.
 - Deploy with TLS, managed secrets, private database networking, backups and alerts.
+- Validate provider behavior under quota exhaustion and model retirement; free-tier quota/availability is not an operational SLO.
 
 ## Release gates
 1. Unit and integration tests pass against real PostgreSQL, including concurrent idempotency requests, retries, lease recovery and tenant isolation.
