@@ -39,7 +39,17 @@ def mcp_lookup_stub(monkeypatch):
         )
         return customer, transaction
 
+    async def fake_memory(tenant_id, customer_id, actor_type="agent"):
+        assert tenant_id == "tenant-workflow-test"
+        return [{
+            "memory_key": "preferred_language",
+            "category": "communication_preference",
+            "value": "English",
+            "expires_at": "2027-01-13T00:00:00+00:00",
+        }]
+
     monkeypatch.setattr(nodes, "lookup_support_records", fake_lookup)
+    monkeypatch.setattr(nodes, "get_customer_memory_context", fake_memory)
 
 
 def case_input(message):
@@ -134,6 +144,7 @@ async def test_failed_payment_is_explained_without_human_review(mcp_lookup_stub)
     assert result["transaction"]["status"] == "failed"
     assert result["needs_human_review"] is False
     assert result["status"] == "resolved"
+    assert result["memory_context"][0]["memory_key"] == "preferred_language"
 
 
 @pytest.mark.asyncio
