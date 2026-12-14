@@ -23,5 +23,16 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+  mcp:
+    build: .
+    profiles: ["mcp"]
+    command: ["python", "-m", "app.mcp_server"]
+    environment:
+      APP_ENV: development
+      DATABASE_URL: postgresql+asyncpg://agentops:agentops@postgres:5432/agentops
+      MCP_TENANT_ID: local-dev
+    depends_on:
+      postgres:
+        condition: service_healthy
 volumes:
   postgres_data:
