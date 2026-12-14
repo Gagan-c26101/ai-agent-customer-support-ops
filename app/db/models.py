@@ -91,7 +91,7 @@ class AuditEvent(Base):
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
     tenant_id: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
-    actor_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    actor_type: Mapped[str] = mapped_column(String(64), nullable=False)
     event_type: Mapped[str] = mapped_column(String(120), nullable=False)
     resource_id: Mapped[str] = mapped_column(String(64), nullable=False)
     event_metadata: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
