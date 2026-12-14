@@ -44,3 +44,38 @@ class HumanReviewRequest(BaseModel):
     @classmethod
     def normalize_note(cls, value: str) -> str:
         return value.strip()
+
+
+
+class CustomerMemoryWrite(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    memory_key: str = Field(min_length=3, max_length=64, pattern=r"^[a-z][a-z0-9_]*$")
+    category: Literal["communication_preference", "product_context", "support_context"]
+    value: str = Field(min_length=2, max_length=500)
+    consent_confirmed: bool
+    consent_note: str = Field(default="", max_length=200)
+
+    @field_validator("value")
+    @classmethod
+    def reject_sensitive_values(cls, value: str) -> str:
+        import re
+
+        if re.search(r"(?i)\b(password|passcode|otp|cvv|pin|aadhaar|ssn|bank account|card number|api key|secret)\b", value):
+            raise ValueError("Sensitive credentials and identifiers cannot be stored in customer memory")
+        if re.search(r"\b\d{8,}\b", value) or re.search(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
+            raise ValueError("Personal identifiers and contact details cannot be stored in customer memory")
+        return value.strip()
+
+    @field_validator("consent_confirmed")
+    @classmethod
+    def require_consent(cls, value: bool) -> bool:
+        if value is not True:
+            raise ValueError("Explicit customer consent is required")
+        return value
+
+
+class CustomerMemoryItem(BaseModel):
+    memory_key: str
+    category: str
+    value: str
+    expires_at: datetime
