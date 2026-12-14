@@ -30,7 +30,7 @@ This project is being developed as a deployable application, not a chatbot sampl
 - Sensitive cases pause at a durable LangGraph `interrupt()` checkpoint and resume using `Command(resume=...)` after a reviewer decision.
 - A tenant-scoped `support:review` permission protects the review endpoint; case ownership is checked against the authenticated tenant and a row lock prevents concurrent reviewer decisions.
 - Reviewer decisions (`approve`, `decline`, `request_information`), notes, reviewer key identity and timestamps are persisted and audited. The original idempotent response is refreshed after review.
-- Approval only authorizes the support response workflow; no payment, refund or wallet mutation is available.
+- Approval only authorizes the support response workflow; no payment, refund or wallet mutation is available.\n- Customer memory is stored separately from conversation/checkpoint history; writes require explicit consent and allowlisted non-sensitive categories.\n- Memory reads/writes/deletes are tenant- and customer-scoped in application queries, have dedicated API scopes, audit events and 1–90 day expiry filtering (30 days by default).\n- The agent retrieves only unexpired memory matching the authenticated tenant and customer; it never auto-saves raw conversations or model-generated memory.
 
 ## Required before external production traffic
 
@@ -44,9 +44,9 @@ This project is being developed as a deployable application, not a chatbot sampl
 
 ### Data and workflow durability
 - Add lease heartbeats or another concurrency mechanism for workflows that may exceed the five-minute lease; add retention/cleanup for old idempotency records.
-- Add customer-reply/resume workflow for `awaiting_customer` decisions and a reviewer queue/list endpoint.
+- Add customer-reply/resume workflow for `awaiting_customer` decisions and a reviewer queue/list endpoint.\n- Add customer-requested consent withdrawal and full memory export/purge endpoints; individual memory-key deletion is implemented.
 - Validate review endpoint concurrency and checkpoint/database crash recovery under failure injection; the checkpoint update and relational DB transaction are not a single atomic transaction.
-- Add retention policies, encryption, backups and restore drills.
+- Enforce database-level row-level security for memory and other tenant-owned tables; current memory isolation is application-query enforced and must not be represented as PostgreSQL RLS.\n- Add encrypted-at-rest application-level memory/checkpoint protection using managed KMS, key rotation, backups and restore drills. Memory values currently use database storage encryption only where provided by the hosting platform.\n- Add scheduled physical cleanup for expired memory rows and a customer-wide memory export/purge workflow.
 - Encrypt sensitive checkpoint data and restrict checkpoint deserialization to safe types.
 - Add database migration tests against empty and previously deployed schemas.
 - Validate recovery when LangGraph checkpoints and application database commits diverge; current idempotency does not provide true exactly-once execution.
