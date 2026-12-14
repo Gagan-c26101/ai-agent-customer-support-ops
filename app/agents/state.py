@@ -5,6 +5,7 @@ Channel = Literal["email", "live_chat", "web_form", "phone_follow_up"]
 
 
 class SupportState(TypedDict, total=False):
+    tenant_id: str
     customer_id: str
     message: str
     channel: Channel
