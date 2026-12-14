@@ -27,6 +27,10 @@ This project is being developed as a deployable application, not a chatbot sampl
 - Model input treats customer text as untrusted data. The model has no MCP tools; an application-owned allowlist selects read-only lookups, while sensitive refund and critical-priority escalation remain enforced by application code.
 - Provider selection and assessment metadata are included in the API response and case audit event.
 - Unit tests cover deterministic classification, structured assessment, prompt-injection framing, provider timeout, retry exhaustion and disabled-provider behavior.
+- Sensitive cases pause at a durable LangGraph `interrupt()` checkpoint and resume using `Command(resume=...)` after a reviewer decision.
+- A tenant-scoped `support:review` permission protects the review endpoint; case ownership is checked against the authenticated tenant and a row lock prevents concurrent reviewer decisions.
+- Reviewer decisions (`approve`, `decline`, `request_information`), notes, reviewer key identity and timestamps are persisted and audited. The original idempotent response is refreshed after review.
+- Approval only authorizes the support response workflow; no payment, refund or wallet mutation is available.
 
 ## Required before external production traffic
 
@@ -40,7 +44,8 @@ This project is being developed as a deployable application, not a chatbot sampl
 
 ### Data and workflow durability
 - Add lease heartbeats or another concurrency mechanism for workflows that may exceed the five-minute lease; add retention/cleanup for old idempotency records.
-- Add optimistic concurrency for human-review decisions.
+- Add customer-reply/resume workflow for `awaiting_customer` decisions and a reviewer queue/list endpoint.
+- Validate review endpoint concurrency and checkpoint/database crash recovery under failure injection; the checkpoint update and relational DB transaction are not a single atomic transaction.
 - Add retention policies, encryption, backups and restore drills.
 - Encrypt sensitive checkpoint data and restrict checkpoint deserialization to safe types.
 - Add database migration tests against empty and previously deployed schemas.
@@ -67,7 +72,8 @@ This project is being developed as a deployable application, not a chatbot sampl
 2. Migrations apply cleanly to an empty database and a previous release.
 3. Authorization tests prove tenant isolation and role enforcement.
 4. Agent evaluations pass on a versioned adversarial and business-case dataset.
-5. Load and failure-injection tests meet documented SLOs.
-6. Staging passes end-to-end smoke tests and restore verification.
+5. Human-review resume, duplicate decisions, cross-tenant review attempts and checkpoint/database divergence pass integration and failure-injection tests.
+6. Load and failure-injection tests meet documented SLOs.
+7. Staging passes end-to-end smoke tests and restore verification.
 
 Until all gates are met, describe the repository as a production-oriented foundation, not a fully production-certified service.
