@@ -27,3 +27,7 @@ class SupportResponse(BaseModel):
     needs_human_review: bool = False
     review_reason: str | None = None
     transaction: dict = Field(default_factory=dict)
+    priority: str = "normal"
+    confidence: float = 0.5
+    case_summary: str = ""
+    model_provider: str = "deterministic"
