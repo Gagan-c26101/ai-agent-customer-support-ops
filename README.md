@@ -11,7 +11,7 @@ AgentOps AI is a production-oriented customer-support operations platform built 
 - **Backend:** FastAPI, Pydantic, Python 3.11+.
 - **Data layer:** PostgreSQL persistence for support cases, tenant identities, API keys, audit events and tenant-scoped idempotency records, with SQLAlchemy async sessions and Alembic migrations.
 - **Security:** tenant-scoped API keys; SHA-256 digests at rest; scope-based authorization; key revocation and expiry fields; strict request validation; explicit CORS allowlist.
-- **MCP integration:** dedicated stdio MCP server with process-bound tenant identity, active-tenant checks, tool-call audit events and read-only lookup tools.
+- **MCP integration:** LangGraph investigation calls a dedicated FastMCP stdio subprocess per request, bound to authenticated tenant identity; tool calls are audited and read-only.
 - **Operations:** structured logs, request correlation IDs, health/readiness probes, Docker Compose and GitHub Actions CI with a PostgreSQL service.
 - **Tools:** typed transaction/customer lookup tools using synthetic fixtures only.
 
@@ -82,7 +82,7 @@ Available MCP tools:
 - lookup_customer_profile(customer_id)
 - lookup_payment_transaction(transaction_id, customer_id)
 
-Every MCP invocation verifies that the configured tenant is active and records an audit event. The tools only read synthetic fixtures. The MCP server is not yet wired as a client inside the LangGraph graph; that is the next integration task.
+Every MCP invocation verifies that the configured tenant is active and records an audit event. The tools only read synthetic fixtures. The LangGraph investigation node now calls the MCP tools through a FastMCP client. The stdio server is launched with authenticated tenant context for each investigation and closed after the request.
 
 Synthetic transaction fixtures: txn_1001, txn_1002, txn_1003. No real payment system is connected and no refund or wallet mutation is possible.
 
@@ -116,7 +116,7 @@ tests/          # Workflow and API tests
 
 1. Tenant-scoped identity and authorization tests (initial API-key foundation committed).
 2. Idempotent request processing and transactionally consistent workflow persistence.
-3. MCP server for least-privilege support tools (initial standalone server committed; graph client wiring and MCP protocol tests remain).
+3. MCP server/client integration: LangGraph uses a tenant-bound FastMCP stdio client; PostgreSQL-backed protocol integration tests verify lookup and audit behavior.
 4. LLM-backed reasoning with provider timeouts, budgets, retries and fallback.
 5. Human approval/resume API with concurrency controls.
 6. Long-term memory with tenant boundaries and retention controls.
