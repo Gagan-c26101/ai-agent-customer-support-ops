@@ -19,6 +19,8 @@ This project is being developed as a deployable application, not a chatbot sampl
 - Docker Compose provides a local PostgreSQL-backed development environment.
 - Container runs as a non-root user and applies migrations on startup.
 - MCP server exposes two read-only synthetic lookup tools over stdio, binds tenant identity to process configuration, checks active tenant status and writes tool-call audit events.
+- LangGraph investigation calls those tools through a FastMCP client. The client launches a dedicated tenant-bound stdio subprocess per request, applies a 20-second timeout, and closes the subprocess after use.
+- PostgreSQL-backed MCP integration tests verify the stdio protocol, tool results, customer/transaction matching and audit events.
 - CI workflow starts PostgreSQL 16, applies Alembic migrations, runs Ruff and executes unit/integration tests. The latest recorded CI run for the foundation completed successfully.
 
 ## Required before external production traffic
@@ -26,10 +28,10 @@ This project is being developed as a deployable application, not a chatbot sampl
 ### Identity and access
 - Add an administrative key-management workflow for rotation, revocation and expiry without direct database access.
 - Add role-based permissions for support agents, reviewers and administrators.
-- Add database-enforced tenant isolation (e.g. PostgreSQL row-level security) and tenant-filtered read APIs.
+- Replace shared synthetic fixtures with tenant-filtered repositories and add database-enforced tenant isolation (e.g. PostgreSQL row-level security).
 - Add integration tests proving that disabled tenants and cross-tenant resource access are rejected.
 - Add rate limits, abuse controls and authentication telemetry.
-- Replace the single-tenant MCP process deployment pattern with authenticated per-request identity if a shared remote MCP endpoint is introduced.
+- Evaluate process pooling/managed MCP workers for scale; current per-request subprocess isolation prioritizes tenant separation over startup latency.
 
 ### Data and workflow durability
 - Add lease heartbeats or another concurrency mechanism for workflows that may exceed the five-minute lease; add retention/cleanup for old idempotency records.
