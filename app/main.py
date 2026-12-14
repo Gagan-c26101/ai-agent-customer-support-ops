@@ -86,6 +86,73 @@ async def readiness():
     return {"status": "ready", "database": "connected"}
 
 
+@app.post(
+    "/api/v1/customers/{customer_id}/memory",
+    response_model=CustomerMemoryItem,
+    tags=["customer memory"],
+)
+async def write_customer_memory(
+    payload: CustomerMemoryWrite,
+    customer_id: str = Path(pattern=r"^[A-Za-z0-9_-]{3,64}$"),
+    auth: AuthContext = Depends(require_scope("support:memory:write")),
+):
+    """Persist one explicitly consented, non-sensitive memory with bounded retention."""
+    try:
+        result = await save_customer_memory(
+            tenant_id=auth.tenant_id,
+            customer_id=customer_id,
+            memory_key=payload.memory_key,
+            category=payload.category,
+            value=payload.value,
+            consented_by=auth.key_id,
+            consent_note=payload.consent_note,
+            expires_in_days=payload.expires_in_days,
+        )
+        return CustomerMemoryItem(**result)
+    except Exception:
+        logger.exception("customer_memory_write_failed", tenant_id=auth.tenant_id)
+        raise HTTPException(status_code=500, detail="Unable to save customer memory")
+
+
+@app.get(
+    "/api/v1/customers/{customer_id}/memory",
+    response_model=list[CustomerMemoryItem],
+    tags=["customer memory"],
+)
+async def read_customer_memory(
+    customer_id: str = Path(pattern=r"^[A-Za-z0-9_-]{3,64}$"),
+    auth: AuthContext = Depends(require_scope("support:memory:read")),
+):
+    """List only active, unexpired memory for the authenticated tenant/customer."""
+    items = await get_customer_memory_context(
+        tenant_id=auth.tenant_id,
+        customer_id=customer_id,
+        actor_type=f"api_key:{auth.key_id}",
+    )
+    return [CustomerMemoryItem(**item) for item in items]
+
+
+@app.delete(
+    "/api/v1/customers/{customer_id}/memory/{memory_key}",
+    tags=["customer memory"],
+)
+async def remove_customer_memory(
+    customer_id: str = Path(pattern=r"^[A-Za-z0-9_-]{3,64}$"),
+    memory_key: str = Path(pattern=r"^[a-z][a-z0-9_]{2,63}$"),
+    auth: AuthContext = Depends(require_scope("support:memory:delete")),
+):
+    """Delete a single memory item within the authenticated tenant/customer boundary."""
+    deleted = await delete_customer_memory(
+        tenant_id=auth.tenant_id,
+        customer_id=customer_id,
+        memory_key=memory_key,
+        actor_type=f"api_key:{auth.key_id}",
+    )
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Customer memory not found")
+    return {"deleted": True}
+
+
 async def reserve_idempotency(
     tenant_id: str,
     idempotency_key: str,
