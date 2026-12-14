@@ -65,8 +65,18 @@ class CustomerMemoryWrite(BaseModel):
 
         if re.search(r"(?i)\b(password|passcode|otp|cvv|pin|aadhaar|ssn|bank account|card number|api key|secret)\b", value):
             raise ValueError("Sensitive credentials and identifiers cannot be stored in customer memory")
-        if re.search(r"\b\d{8,}\b", value) or re.search(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
+        digit_count = len(re.sub(r"\D", "", value))
+        if digit_count >= 8 or re.search(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
             raise ValueError("Personal identifiers and contact details cannot be stored in customer memory")
+        return value.strip()
+
+    @field_validator("consent_note")
+    @classmethod
+    def reject_sensitive_consent_note(cls, value: str) -> str:
+        import re
+
+        if re.search(r"[^\s@]+@[^\s@]+\.[^\s@]+", value) or len(re.sub(r"\D", "", value)) >= 8:
+            raise ValueError("Personal identifiers and contact details cannot be stored in the consent note")
         return value.strip()
 
     @field_validator("consent_confirmed")
