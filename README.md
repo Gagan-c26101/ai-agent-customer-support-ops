@@ -7,29 +7,50 @@ AgentOps AI is a production-oriented customer-support operations platform built 
 ## Architecture
 
 - **Agent orchestration:** LangGraph state graph with conditional routing.
+- **Structured reasoning:** optional Gemini assessment using a strict Pydantic schema for issue type, priority, confidence and summary.
+- **Resilience:** provider calls have a configurable timeout, at most three attempts, and a deterministic fallback. Gemini is disabled by default.
+- **Tool control:** the application selects from an explicit read-only MCP allowlist. The model has no tool handles and cannot choose tenant identity or invoke payment mutations.
 - **Durable workflow state:** PostgreSQL-backed LangGraph checkpointer in the API runtime.
 - **Backend:** FastAPI, Pydantic, Python 3.11+.
-- **Data layer:** PostgreSQL persistence for support cases, tenant identities, API keys, audit events and tenant-scoped idempotency records, with SQLAlchemy async sessions and Alembic migrations.
+- **Data layer:** PostgreSQL persistence for support cases, tenant identities, API keys, audit events and tenant-scoped idempotency records.
 - **Security:** tenant-scoped API keys; SHA-256 digests at rest; scope-based authorization; key revocation and expiry fields; strict request validation; explicit CORS allowlist.
-- **MCP integration:** LangGraph investigation calls a dedicated FastMCP stdio subprocess per request, bound to authenticated tenant identity; tool calls are audited and read-only.
-- **Operations:** structured logs, request correlation IDs, health/readiness probes, Docker Compose and GitHub Actions CI with a PostgreSQL service.
-- **Tools:** typed transaction/customer lookup tools using synthetic fixtures only.
+- **MCP integration:** dedicated FastMCP stdio subprocess per request, bound to authenticated tenant identity; tool calls are audited and read-only.
+- **Operations:** structured logs, request correlation IDs, health/readiness probes, Docker Compose and GitHub Actions CI.
+- **Current data:** synthetic customer and transaction fixtures only.
 
 ## Workflow
 
 ```mermaid
 flowchart TD
   A[Support request] --> B[Authenticate tenant API key]
-  B --> C[Classify issue]
-  C --> D[Investigate with tools]
-  D --> E[Diagnose]
-  E --> F{Sensitive or uncertain?}
-  F -- Yes --> G[Human review]
-  F -- No --> H[Draft response]
-  G --> H
-  H --> I[Persist case and audit event]
-  I --> J[Return response and status]
+  B --> C[Structured assessment: Gemini or deterministic]
+  C --> D[Application-owned tool allowlist]
+  D --> E[Read-only MCP lookups]
+  E --> F[Diagnose]
+  F --> G{Sensitive or critical?}
+  G -- Yes --> H[Human review]
+  G -- No --> I[Draft response]
+  H --> I
+  I --> J[Persist case, response and audit event]
 ```
+
+## Configure Gemini (optional)
+
+The default configuration uses deterministic classification and requires no model API key. To enable Gemini, create a Gemini API key in Google AI Studio, then set these values in your local `.env`:
+
+```dotenv
+LLM_PROVIDER=gemini
+GEMINI_API_KEY=your_api_key
+GEMINI_MODEL=gemini-2.5-flash
+LLM_TIMEOUT_SECONDS=12
+LLM_MAX_ATTEMPTS=2
+```
+
+Never commit `.env` or a real API key. Docker Compose passes these values into the API container. The API response includes `model_provider`, `priority`, `confidence` and `case_summary`.
+
+Gemini receives the support message when enabled. Do not send real customer data until privacy, retention, regional processing, contractual and security requirements have been reviewed. Free-tier availability and quotas can change; it is suitable for development evaluation, not a production availability guarantee.
+
+The model only returns a validated assessment. It cannot call MCP tools, decide tenant identity, issue refunds, alter wallets, or override mandatory human-review rules. Customer text is explicitly treated as untrusted input. If the provider is disabled, times out, returns invalid data, or exhausts its bounded attempts, the deterministic classifier is used.
 
 ## Run locally
 
@@ -66,25 +87,19 @@ Health endpoints:
 - GET /health/live
 - GET /health/ready
 
-The support endpoint requires a tenant-scoped key with the support:investigate scope and an Idempotency-Key header. Reuse the same key for retries of the same request; a different body with the same key returns HTTP 409. A completed request replays its original response. A concurrent request is rejected while the first is processing. Expired processing leases can be reclaimed after a worker crash. API-key secrets are never stored in plaintext. Keys can be disabled or revoked in the database; an administrative key-management API is still a planned milestone.
+The support endpoint requires a tenant-scoped key with the `support:investigate` scope and an `Idempotency-Key` header. Reuse the same key for retries of the same request; a different body with the same key returns HTTP 409. A completed request replays its original response. A concurrent request is rejected while the first is processing. Expired processing leases can be reclaimed after a worker crash. API-key secrets are never stored in plaintext. Keys can be disabled or revoked in the database; an administrative key-management API is still planned.
 
-## Run the MCP server
+## MCP tools
 
-The MCP server uses stdio and is deliberately not exposed as an unauthenticated HTTP endpoint. It is configured for one tenant process at a time. First create the local-dev tenant using the command above, then run:
+The MCP server uses stdio and is deliberately not exposed as an unauthenticated HTTP endpoint. It is configured for one tenant process at a time. Available tools:
+- `lookup_customer_profile(customer_id)`
+- `lookup_payment_transaction(transaction_id, customer_id)`
 
-```bash
-docker compose --profile mcp run --rm -T mcp
-```
+Every invocation verifies that the configured tenant is active and records an audit event. The tools only read synthetic fixtures. The LangGraph investigation node calls MCP through a FastMCP client; the stdio server receives authenticated tenant context and is closed after the request.
 
-For a local Python process, set DATABASE_URL and MCP_TENANT_ID=local-dev, then run python -m app.mcp_server. See [MCP integration and client configuration](docs/mcp-integration.md).
+The application always fetches the customer profile. It requests a transaction lookup only for payment/refund categories with a transaction ID. This plan is application-owned and does not rely on model-generated tool arguments.
 
-Available MCP tools:
-- lookup_customer_profile(customer_id)
-- lookup_payment_transaction(transaction_id, customer_id)
-
-Every MCP invocation verifies that the configured tenant is active and records an audit event. The tools only read synthetic fixtures. The LangGraph investigation node now calls the MCP tools through a FastMCP client. The stdio server is launched with authenticated tenant context for each investigation and closed after the request.
-
-Synthetic transaction fixtures: txn_1001, txn_1002, txn_1003. No real payment system is connected and no refund or wallet mutation is possible.
+Synthetic transaction fixtures: `txn_1001`, `txn_1002`, `txn_1003`. No real payment system is connected and no refund or wallet mutation is possible.
 
 ## Run tests
 
@@ -100,28 +115,28 @@ ruff check app tests migrations scripts
 
 ```
 app/
-  agents/       # LangGraph state, nodes and graph
+  agents/       # LangGraph state, assessment, nodes and graph
   api/          # FastAPI request and response schemas
   core/         # Settings, security and structured logging
   db/           # Async database engine and SQLAlchemy models
-  tools/        # Restricted support lookup tools
+  tools/        # Restricted support lookup tools and MCP client
   mcp_server.py # Tenant-bound stdio MCP server
 migrations/     # Alembic schema history
 scripts/        # Operator bootstrap commands
 docs/           # Architecture and release-readiness criteria
-tests/          # Workflow and API tests
+tests/          # Workflow, provider and API tests
 ```
 
 ## Production roadmap
 
-1. Tenant-scoped identity and authorization tests (initial API-key foundation committed).
+1. Tenant-scoped identity and authorization tests.
 2. Idempotent request processing and transactionally consistent workflow persistence.
-3. MCP server/client integration: LangGraph uses a tenant-bound FastMCP stdio client; PostgreSQL-backed protocol integration tests verify lookup and audit behavior.
-4. LLM-backed reasoning with provider timeouts, budgets, retries and fallback.
+3. Tenant-bound MCP server/client integration and audited read-only tools.
+4. **LLM assessment:** optional Gemini structured output, bounded retries/timeouts, deterministic fallback and application-owned tool allowlist.
 5. Human approval/resume API with concurrency controls.
 6. Long-term memory with tenant boundaries and retention controls.
-7. Adversarial evaluation, prompt-injection defenses and PII controls.
-8. Observability, load/failure testing, container security and staging deployment.
+7. Versioned adversarial and business-case evaluations, PII redaction and policy tests.
+8. Observability, load/failure testing, container/dependency security and staging deployment.
 9. Next.js operations dashboard.
 
 ## Safety
