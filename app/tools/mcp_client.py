@@ -1,8 +1,8 @@
 """Tenant-isolated FastMCP client used by LangGraph investigation nodes.
 
 Each invocation launches a dedicated stdio server subprocess with a fixed tenant
-identity. Tenant identity is supplied from the authenticated API context and is
-never included in model-controlled MCP tool arguments.
+identity. Tenant identity is supplied from authenticated API context and is never
+included in model-controlled MCP tool arguments.
 """
 import asyncio
 import sys
@@ -33,8 +33,9 @@ async def lookup_support_records(
     tenant_id: str,
     customer_id: str,
     transaction_id: str | None,
+    include_transaction: bool = True,
 ) -> tuple[dict, dict]:
-    """Fetch customer and optional transaction data through the tenant MCP server."""
+    """Fetch customer data and an optionally authorized transaction lookup."""
     if not tenant_id or not customer_id:
         raise ValueError("Authenticated tenant and customer identifiers are required")
 
@@ -69,7 +70,7 @@ async def lookup_support_records(
                     if key != "found"
                 }
 
-            if transaction_id:
+            if transaction_id and include_transaction:
                 transaction_result = _tool_data(
                     await client.call_tool(
                         "lookup_payment_transaction",
@@ -89,7 +90,9 @@ async def lookup_support_records(
                         key: value for key, value in transaction_result.items()
                         if key != "found"
                     }
+            elif transaction_id:
+                transaction = {"skipped": True, "reason": "Lookup not required for this issue type"}
             else:
-                transaction = {"error": "No transaction ID was supplied"}
+                transaction = {"skipped": True, "reason": "No transaction ID was supplied"}
 
     return customer, transaction
