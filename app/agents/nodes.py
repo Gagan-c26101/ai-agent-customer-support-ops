@@ -1,7 +1,7 @@
 import re
 
 from app.agents.state import SupportState
-from app.tools.support_tools import lookup_customer, lookup_transaction
+from app.tools.mcp_client import lookup_support_records
 
 
 def classify_issue(state: SupportState) -> dict:
@@ -20,13 +20,13 @@ def classify_issue(state: SupportState) -> dict:
     return {"issue_type": issue, "transaction_id": match.group(0) if match else None}
 
 
-def investigate(state: SupportState) -> dict:
-    """Call business tools and attach their results to the graph state."""
-    tx_id = state.get("transaction_id")
-    transaction = lookup_transaction.invoke({"transaction_id": tx_id}) if tx_id else {
-        "error": "No transaction ID was supplied"
-    }
-    customer = lookup_customer.invoke({"customer_id": state["customer_id"]})
+async def investigate(state: SupportState) -> dict:
+    """Investigate through MCP using the authenticated tenant context."""
+    customer, transaction = await lookup_support_records(
+        tenant_id=state["tenant_id"],
+        customer_id=state["customer_id"],
+        transaction_id=state.get("transaction_id"),
+    )
     return {"transaction": transaction, "customer": customer}
 
 
