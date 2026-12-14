@@ -171,7 +171,7 @@ async def investigate_support_case(
         # A stable case ID also gives retries the same tenant-namespaced graph thread.
         thread_id = f"{auth.tenant_id}:{case_id}"
         result = await request.app.state.support_graph.ainvoke(
-            {"customer_id": payload.customer_id, "message": payload.message, "channel": payload.channel},
+            {"tenant_id": auth.tenant_id, "customer_id": payload.customer_id, "message": payload.message, "channel": payload.channel},
             config={"configurable": {"thread_id": thread_id}},
         )
         response = SupportResponse(
