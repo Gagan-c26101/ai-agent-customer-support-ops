@@ -1,27 +1,27 @@
 import re
 
-from app.agents.assessment import assess_case
+from app.agents.assessment import assess_case, deterministic_assessment
 from app.agents.state import SupportState
 from app.tools.mcp_client import lookup_support_records
 
 
-SENSITIVE_REFUND_TERMS = ("refund", "chargeback", "duplicate", "charged twice")
-
-
 async def classify_issue(state: SupportState) -> dict:
-    """Assess the case with Gemini when configured, otherwise use deterministic rules."""
+    """Assess the case while keeping routing and lookup permissions app-owned."""
     message = state["message"]
     match = re.search(r"\btxn_[0-9]+\b", message, re.IGNORECASE)
+    baseline = deterministic_assessment(message)
     assessment = await assess_case(message)
-    issue_type = assessment.issue_type
 
-    # Sensitive money-movement requests are always escalated by application policy.
-    if any(term in message.lower() for term in SENSITIVE_REFUND_TERMS):
-        issue_type = "refund_or_duplicate_charge"
+    # Deterministic money/account signals take precedence over model classification.
+    issue_type = (
+        baseline.issue_type
+        if baseline.issue_type != "general_support"
+        else assessment.issue_type
+    )
 
     # Tool selection is deterministic and allowlisted; model output cannot invoke tools.
     lookup_plan = ["lookup_customer_profile"]
-    if match and issue_type in {"payment_issue", "refund_or_duplicate_charge"}:
+    if match and baseline.issue_type in {"payment_issue", "refund_or_duplicate_charge"}:
         lookup_plan.append("lookup_payment_transaction")
 
     return {
