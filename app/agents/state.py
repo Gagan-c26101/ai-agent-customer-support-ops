@@ -11,6 +11,11 @@ class SupportState(TypedDict, total=False):
     channel: Channel
     transaction_id: str | None
     issue_type: str
+    priority: str
+    confidence: float
+    case_summary: str
+    model_provider: str
+    lookup_plan: list[str]
     transaction: dict
     customer: dict
     diagnosis: str
