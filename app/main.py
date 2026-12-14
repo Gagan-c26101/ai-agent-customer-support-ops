@@ -147,7 +147,11 @@ def response_from_state(case_id: UUID, thread_id: str, result: dict, pending: bo
         ),
         status=status,
         needs_human_review=pending or result.get("needs_human_review", False),
-        review_reason=result.get("review_reason"),
+        review_reason=result.get("review_reason") or (
+            "Sensitive refund/duplicate-charge request" if result.get("issue_type") == "refund_or_duplicate_charge"
+            else "Critical-priority case requires an operations review" if result.get("priority") == "critical"
+            else "Payment reconciliation requires an operations review" if pending else None
+        ),
         transaction=result.get("transaction", {}),
         priority=result.get("priority", "normal"),
         confidence=result.get("confidence", 0.5),
@@ -277,6 +281,16 @@ async def review_support_case(
             case.review_note = payload.note
             case.reviewed_by = str(auth.key_id)
             case.reviewed_at = datetime.now(timezone.utc)
+            original_request = await session.scalar(
+                select(IdempotencyRecord)
+                .where(
+                    IdempotencyRecord.tenant_id == auth.tenant_id,
+                    IdempotencyRecord.case_id == case_id,
+                )
+                .with_for_update()
+            )
+            if original_request is not None:
+                original_request.response_json = response.model_dump(mode="json")
             session.add(AuditEvent(
                 tenant_id=auth.tenant_id,
                 actor_type=f"api_key:{auth.key_id}",
