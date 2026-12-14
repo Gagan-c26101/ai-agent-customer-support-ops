@@ -4,6 +4,7 @@ from langgraph.types import interrupt
 
 from app.agents.assessment import assess_case, deterministic_assessment
 from app.agents.state import SupportState
+from app.tools.customer_memory import get_customer_memory_context
 from app.tools.mcp_client import lookup_support_records
 
 
@@ -35,7 +36,15 @@ async def investigate(state: SupportState) -> dict:
         transaction_id=state.get("transaction_id"),
         include_transaction="lookup_payment_transaction" in state.get("lookup_plan", []),
     )
-    return {"transaction": transaction, "customer": customer}
+    memory_context = await get_customer_memory_context(
+        tenant_id=state["tenant_id"],
+        customer_id=state["customer_id"],
+    )
+    return {
+        "transaction": transaction,
+        "customer": customer,
+        "memory_context": memory_context,
+    }
 
 
 def diagnose(state: SupportState) -> dict:
