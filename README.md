@@ -11,6 +11,7 @@ AgentOps AI is a production-oriented customer-support operations platform built 
 - **Backend:** FastAPI, Pydantic, Python 3.11+.
 - **Data layer:** PostgreSQL persistence for support cases, tenant identities, API keys, audit events and tenant-scoped idempotency records, with SQLAlchemy async sessions and Alembic migrations.
 - **Security:** tenant-scoped API keys; SHA-256 digests at rest; scope-based authorization; key revocation and expiry fields; strict request validation; explicit CORS allowlist.
+- **MCP integration:** dedicated stdio MCP server with process-bound tenant identity, active-tenant checks, tool-call audit events and read-only lookup tools.
 - **Operations:** structured logs, request correlation IDs, health/readiness probes, Docker Compose and GitHub Actions CI with a PostgreSQL service.
 - **Tools:** typed transaction/customer lookup tools using synthetic fixtures only.
 
@@ -51,6 +52,7 @@ Use the printed key in the API request:
 curl -X POST http://localhost:8000/api/v1/support/investigate \
   -H 'Content-Type: application/json' \
   -H 'X-API-Key: ak_<prefix>.<secret>' \
+  -H 'Idempotency-Key: local-support-case-0001' \
   -d '{
     "customer_id": "cus_1001",
     "message": "My payment was debited but my order is pending. txn_1001",
@@ -64,7 +66,23 @@ Health endpoints:
 - GET /health/live
 - GET /health/ready
 
-The support endpoint requires a tenant-scoped key with the `support:investigate` scope and an `Idempotency-Key` header. Reuse the same key for retries of the same request; a different body with the same key returns HTTP 409. A completed request replays its original response. A concurrent request is rejected while the first is processing. Expired processing leases can be reclaimed after a worker crash. API-key secrets are never stored in plaintext. Keys can be disabled or revoked in the database; an administrative key-management API is still a planned milestone.
+The support endpoint requires a tenant-scoped key with the support:investigate scope and an Idempotency-Key header. Reuse the same key for retries of the same request; a different body with the same key returns HTTP 409. A completed request replays its original response. A concurrent request is rejected while the first is processing. Expired processing leases can be reclaimed after a worker crash. API-key secrets are never stored in plaintext. Keys can be disabled or revoked in the database; an administrative key-management API is still a planned milestone.
+
+## Run the MCP server
+
+The MCP server uses stdio and is deliberately not exposed as an unauthenticated HTTP endpoint. It is configured for one tenant process at a time. First create the local-dev tenant using the command above, then run:
+
+```bash
+docker compose --profile mcp run --rm -T mcp
+```
+
+For a local Python process, set DATABASE_URL and MCP_TENANT_ID=local-dev, then run python -m app.mcp_server. See [MCP integration and client configuration](docs/mcp-integration.md).
+
+Available MCP tools:
+- lookup_customer_profile(customer_id)
+- lookup_payment_transaction(transaction_id, customer_id)
+
+Every MCP invocation verifies that the configured tenant is active and records an audit event. The tools only read synthetic fixtures. The MCP server is not yet wired as a client inside the LangGraph graph; that is the next integration task.
 
 Synthetic transaction fixtures: txn_1001, txn_1002, txn_1003. No real payment system is connected and no refund or wallet mutation is possible.
 
@@ -75,7 +93,7 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 pytest -q
-ruff check app tests
+ruff check app tests migrations scripts
 ```
 
 ## Repository layout
@@ -87,6 +105,7 @@ app/
   core/         # Settings, security and structured logging
   db/           # Async database engine and SQLAlchemy models
   tools/        # Restricted support lookup tools
+  mcp_server.py # Tenant-bound stdio MCP server
 migrations/     # Alembic schema history
 scripts/        # Operator bootstrap commands
 docs/           # Architecture and release-readiness criteria
@@ -97,7 +116,7 @@ tests/          # Workflow and API tests
 
 1. Tenant-scoped identity and authorization tests (initial API-key foundation committed).
 2. Idempotent request processing and transactionally consistent workflow persistence.
-3. MCP server for least-privilege support tools.
+3. MCP server for least-privilege support tools (initial standalone server committed; graph client wiring and MCP protocol tests remain).
 4. LLM-backed reasoning with provider timeouts, budgets, retries and fallback.
 5. Human approval/resume API with concurrency controls.
 6. Long-term memory with tenant boundaries and retention controls.
