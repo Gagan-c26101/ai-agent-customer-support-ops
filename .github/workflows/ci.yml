@@ -31,6 +31,7 @@ jobs:
       DATABASE_URL: postgresql+asyncpg://agentops:agentops@localhost:5432/agentops_test
       CHECKPOINT_DB_URI: postgresql://agentops:agentops@localhost:5432/agentops_test
       CORS_ORIGINS: http://localhost:3000
+      PYTHONPATH: .
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -46,4 +47,4 @@ jobs:
       - name: Lint
         run: ruff check app tests migrations scripts
       - name: Tests
-        run: pytest -q
+        run: python -m pytest -q
