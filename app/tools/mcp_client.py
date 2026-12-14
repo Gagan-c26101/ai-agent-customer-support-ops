@@ -5,7 +5,6 @@ identity. Tenant identity is supplied from the authenticated API context and is
 never included in model-controlled MCP tool arguments.
 """
 import asyncio
-import os
 import sys
 from pathlib import Path
 from typing import Any
