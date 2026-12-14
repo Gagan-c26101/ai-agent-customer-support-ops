@@ -15,6 +15,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    op.alter_column("audit_events", "actor_type", type_=sa.String(length=64), existing_type=sa.String(length=40), existing_nullable=False)
     op.create_table(
         "customer_memories",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, nullable=False),
@@ -43,3 +44,4 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_index("ix_customer_memory_lookup", table_name="customer_memories")
     op.drop_table("customer_memories")
+    op.alter_column("audit_events", "actor_type", type_=sa.String(length=40), existing_type=sa.String(length=64), existing_nullable=False)
