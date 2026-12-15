@@ -13,7 +13,7 @@ AgentOps AI is a production-oriented customer-support operations platform built 
 - **Durable workflow state:** PostgreSQL-backed LangGraph checkpointer; sensitive cases pause with `interrupt()` and resume with an authenticated reviewer `Command`.
 - **Backend:** FastAPI, Pydantic, Python 3.11+.
 - **Data layer:** PostgreSQL persistence for support cases, reviewer decisions, tenant identities, API keys, consented customer memory, audit events and tenant-scoped idempotency records.
-- **Security:** tenant-scoped API keys; SHA-256 digests at rest; scope-based authorization; key revocation and expiry fields; explicit consent and bounded retention for customer memory; forced PostgreSQL RLS on tenant-owned application tables; dedicated non-superuser runtime DB role; strict request validation; explicit CORS allowlist.
+- **Security:** tenant-scoped API keys; SHA-256 digests at rest; scope-based authorization; key revocation and expiry fields; explicit consent and bounded retention for customer memory; forced PostgreSQL RLS on operational tenant data; dedicated non-superuser runtime DB role; strict request validation; explicit CORS allowlist. Tenant/key registry tables remain restricted control-plane data.
 - **MCP integration:** dedicated FastMCP stdio subprocess per request, bound to authenticated tenant identity; tool calls are audited and read-only.
 - **Operations:** structured logs, request correlation IDs, health/readiness probes, Docker Compose and GitHub Actions CI.
 - **Current data:** synthetic customer and transaction fixtures only.
