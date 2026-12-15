@@ -1,5 +1,6 @@
 from collections.abc import AsyncIterator
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -19,3 +20,13 @@ SessionFactory = async_sessionmaker(engine, expire_on_commit=False, class_=Async
 async def get_session() -> AsyncIterator[AsyncSession]:
     async with SessionFactory() as session:
         yield session
+
+
+async def set_tenant_context(session: AsyncSession, tenant_id: str) -> None:
+    """Set transaction-local tenant identity for PostgreSQL RLS policies."""
+    if not tenant_id or len(tenant_id) > 120:
+        raise ValueError("A valid tenant ID is required for database access")
+    await session.execute(
+        text("SELECT set_config('app.tenant_id', :tenant_id, true)"),
+        {"tenant_id": tenant_id},
+    )
