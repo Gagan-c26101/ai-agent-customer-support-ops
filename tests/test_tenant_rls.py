@@ -78,17 +78,35 @@ async def test_rls_isolates_all_tenant_owned_tables_and_rejects_cross_tenant_wri
             assert (await session.scalars(select(IdempotencyRecord))).all() == []
             assert (await session.scalars(select(CustomerMemory))).all() == []
 
-        # RLS WITH CHECK prevents writing a row for another tenant even if
-        # application code accidentally supplies a foreign tenant_id.
-        async with SessionFactory() as session:
-            await set_tenant_context(session, tenant_a)
-            session.add(SupportCase(
+        # RLS WITH CHECK prevents cross-tenant inserts on every protected table.
+        cross_tenant_rows = [
+            SupportCase(
                 id=uuid4(), tenant_id=tenant_b, customer_id="cus_rls",
                 channel="live_chat", status="received", request_text="must be rejected",
-            ))
-            with pytest.raises(DBAPIError):
-                await session.commit()
-            await session.rollback()
+            ),
+            AuditEvent(
+                tenant_id=tenant_b, actor_type="test", event_type="rls.attack",
+                resource_id="cross-tenant", event_metadata={},
+            ),
+            IdempotencyRecord(
+                tenant_id=tenant_b, idempotency_key=f"attack-{uuid4()}",
+                request_hash="b" * 64, case_id=uuid4(), status="in_progress",
+                lease_expires_at=now + timedelta(minutes=5),
+            ),
+            CustomerMemory(
+                tenant_id=tenant_b, customer_id="cus_rls",
+                memory_key="attacker_note", category="support_context",
+                value="must be rejected", consented_by=memory_actor,
+                consent_note="Test", expires_at=now + timedelta(days=1),
+            ),
+        ]
+        for row in cross_tenant_rows:
+            async with SessionFactory() as session:
+                await set_tenant_context(session, tenant_a)
+                session.add(row)
+                with pytest.raises(DBAPIError):
+                    await session.commit()
+                await session.rollback()
 
     finally:
         for tenant_id in (tenant_a, tenant_b):
