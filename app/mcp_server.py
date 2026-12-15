@@ -11,7 +11,7 @@ from fastmcp import FastMCP
 from sqlalchemy import select
 
 from app.db.models import AuditEvent, Tenant
-from app.db.session import SessionFactory
+from app.db.session import SessionFactory, set_tenant_context
 from app.tools.mcp_data import customer_profile, payment_transaction
 
 logging.basicConfig(stream=sys.stderr, level=os.getenv("LOG_LEVEL", "INFO"))
@@ -36,6 +36,7 @@ async def assert_active_tenant(tenant_id: str) -> None:
 
 async def audit_tool_call(tenant_id: str, tool_name: str, resource_id: str) -> None:
     async with SessionFactory() as session:
+        await set_tenant_context(session, tenant_id)
         session.add(AuditEvent(
             tenant_id=tenant_id,
             actor_type="mcp_server",
