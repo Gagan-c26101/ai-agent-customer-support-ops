@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select
 
 from app.db.models import IdempotencyRecord, Tenant
-from app.db.session import SessionFactory
+from app.db.session import SessionFactory, set_tenant_context
 from app.main import reserve_idempotency
 
 
@@ -31,6 +31,7 @@ async def test_idempotency_replays_completed_response_and_rejects_body_change():
         assert cached is None
 
         async with SessionFactory() as session:
+            await set_tenant_context(session, tenant_id)
             record = await session.scalar(
                 select(IdempotencyRecord).where(
                     IdempotencyRecord.tenant_id == tenant_id,
@@ -51,6 +52,7 @@ async def test_idempotency_replays_completed_response_and_rejects_body_change():
         assert error.value.status_code == 409
     finally:
         async with SessionFactory() as session:
+            await set_tenant_context(session, tenant_id)
             await session.execute(delete(IdempotencyRecord).where(IdempotencyRecord.tenant_id == tenant_id))
             await session.execute(delete(Tenant).where(Tenant.id == tenant_id))
             await session.commit()
