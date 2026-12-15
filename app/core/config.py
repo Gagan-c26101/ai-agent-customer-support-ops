@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     app_name: str = "AgentOps AI"
     app_env: str = "development"
     database_url: str = "postgresql+asyncpg://agentops:agentops@localhost:5432/agentops"
+    migration_database_url: str = ""
     checkpoint_db_uri: str = "postgresql://agentops:agentops@localhost:5432/agentops"
     cors_origins: str = "http://localhost:3000"
     log_level: str = "INFO"
