@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import delete, select
 
 from app.db.models import AuditEvent, Tenant
-from app.db.session import SessionFactory
+from app.db.session import SessionFactory, set_tenant_context
 from app.tools.mcp_client import lookup_support_records
 
 
@@ -33,6 +33,7 @@ async def test_langgraph_mcp_adapter_calls_tenant_bound_server_and_audits():
         assert transaction["status"] == "success"
 
         async with SessionFactory() as session:
+            await set_tenant_context(session, tenant_id)
             events = (
                 await session.scalars(
                     select(AuditEvent).where(
@@ -48,6 +49,7 @@ async def test_langgraph_mcp_adapter_calls_tenant_bound_server_and_audits():
             }
     finally:
         async with SessionFactory() as session:
+            await set_tenant_context(session, tenant_id)
             await session.execute(
                 delete(AuditEvent).where(AuditEvent.tenant_id == tenant_id)
             )
