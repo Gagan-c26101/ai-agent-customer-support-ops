@@ -73,6 +73,7 @@ async def test_idempotency_rejects_concurrent_in_progress_request():
         assert error.value.status_code == 409
     finally:
         async with SessionFactory() as session:
+            await set_tenant_context(session, tenant_id)
             await session.execute(delete(IdempotencyRecord).where(IdempotencyRecord.tenant_id == tenant_id))
             await session.execute(delete(Tenant).where(Tenant.id == tenant_id))
             await session.commit()
