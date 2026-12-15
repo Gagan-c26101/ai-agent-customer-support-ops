@@ -44,6 +44,17 @@ jobs:
           pip install -r requirements.txt
       - name: Apply database migrations
         run: alembic upgrade head
+      - name: Create restricted application role
+        env:
+          PGPASSWORD: agentops
+        run: |
+          psql -h localhost -U agentops -d agentops_test -v ON_ERROR_STOP=1 \
+            -c "CREATE ROLE agentops_app LOGIN PASSWORD 'agentops_app_test' NOSUPERUSER NOBYPASSRLS" \
+            -c "GRANT CONNECT ON DATABASE agentops_test TO agentops_app" \
+            -c "GRANT USAGE ON SCHEMA public TO agentops_app" \
+            -c "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO agentops_app" \
+            -c "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO agentops_app"
+          echo "DATABASE_URL=postgresql+asyncpg://agentops_app:agentops_app_test@localhost:5432/agentops_test" >> "$GITHUB_ENV"
       - name: Lint
         run: ruff check app tests migrations scripts
       - name: Tests
