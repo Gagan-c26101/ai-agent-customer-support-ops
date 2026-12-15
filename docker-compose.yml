@@ -6,7 +6,9 @@ services:
       POSTGRES_PASSWORD: agentops
       POSTGRES_DB: agentops
     ports: ["5432:5432"]
-    volumes: [postgres_data:/var/lib/postgresql/data]
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/init/01-application-role.sql:/docker-entrypoint-initdb.d/01-application-role.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U agentops -d agentops"]
       interval: 5s
@@ -16,7 +18,8 @@ services:
     build: .
     environment:
       APP_ENV: development
-      DATABASE_URL: postgresql+asyncpg://agentops:agentops@postgres:5432/agentops
+      DATABASE_URL: postgresql+asyncpg://agentops_app:agentops_app_local_only@postgres:5432/agentops
+      MIGRATION_DATABASE_URL: postgresql+asyncpg://agentops:agentops@postgres:5432/agentops
       CHECKPOINT_DB_URI: postgresql://agentops:agentops@postgres:5432/agentops
       CORS_ORIGINS: http://localhost:3000
       LLM_PROVIDER: ${LLM_PROVIDER:-none}
@@ -34,7 +37,7 @@ services:
     command: ["python", "-m", "app.mcp_server"]
     environment:
       APP_ENV: development
-      DATABASE_URL: postgresql+asyncpg://agentops:agentops@postgres:5432/agentops
+      DATABASE_URL: postgresql+asyncpg://agentops_app:agentops_app_local_only@postgres:5432/agentops
       MCP_TENANT_ID: local-dev
     depends_on:
       postgres:
