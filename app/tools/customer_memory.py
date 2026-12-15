@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.db.models import AuditEvent, CustomerMemory
-from app.db.session import SessionFactory
+from app.db.session import SessionFactory, set_tenant_context
 
 
 async def get_customer_memory_context(
@@ -16,6 +16,7 @@ async def get_customer_memory_context(
     """Return only active, non-expired memory belonging to this exact tenant/customer."""
     now = datetime.now(timezone.utc)
     async with SessionFactory() as session:
+        await set_tenant_context(session, tenant_id)
         rows = (
             await session.scalars(
                 select(CustomerMemory)
@@ -63,6 +64,7 @@ async def save_customer_memory(
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(days=expires_in_days)
     async with SessionFactory() as session:
+        await set_tenant_context(session, tenant_id)
         statement = (
             pg_insert(CustomerMemory)
             .values(
@@ -114,6 +116,7 @@ async def delete_customer_memory(
 ) -> bool:
     """Delete by tenant, customer and key; never accept a tenant ID from request data."""
     async with SessionFactory() as session:
+        await set_tenant_context(session, tenant_id)
         row = await session.scalar(
             select(CustomerMemory).where(
                 CustomerMemory.tenant_id == tenant_id,
