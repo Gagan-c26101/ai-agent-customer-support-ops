@@ -1,0 +1,104 @@
+import os
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import delete, select, text
+from sqlalchemy.exc import DBAPIError
+
+from app.db.models import AuditEvent, CustomerMemory, IdempotencyRecord, SupportCase, Tenant
+from app.db.session import SessionFactory, set_tenant_context
+
+
+pytestmark = pytest.mark.skipif(
+    not os.getenv("DATABASE_URL"),
+    reason="PostgreSQL RLS integration tests require DATABASE_URL",
+)
+
+
+@pytest.mark.asyncio
+async def test_rls_isolates_all_tenant_owned_tables_and_rejects_cross_tenant_writes():
+    tenant_a = f"rls-a-{uuid4()}"
+    tenant_b = f"rls-b-{uuid4()}"
+    case_ids = {tenant_a: uuid4(), tenant_b: uuid4()}
+    memory_actor = uuid4()
+    now = datetime.now(timezone.utc)
+
+    async with SessionFactory() as session:
+        role = (await session.execute(text(
+            "SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user"
+        ))).scalar_one()
+        if role:
+            pytest.skip("RLS behavior must be tested using a non-superuser, non-BYPASSRLS role")
+        session.add_all([
+            Tenant(id=tenant_a, display_name="RLS Tenant A"),
+            Tenant(id=tenant_b, display_name="RLS Tenant B"),
+        ])
+        await session.commit()
+
+    try:
+        for tenant_id in (tenant_a, tenant_b):
+            async with SessionFactory() as session:
+                await set_tenant_context(session, tenant_id)
+                case_id = case_ids[tenant_id]
+                session.add_all([
+                    SupportCase(
+                        id=case_id, tenant_id=tenant_id, customer_id="cus_rls",
+                        channel="live_chat", status="received", request_text="RLS test",
+                    ),
+                    AuditEvent(
+                        tenant_id=tenant_id, actor_type="test", event_type="rls.test",
+                        resource_id=str(case_id), event_metadata={},
+                    ),
+                    IdempotencyRecord(
+                        tenant_id=tenant_id, idempotency_key=f"rls-key-{tenant_id}",
+                        request_hash="a" * 64, case_id=case_id, status="in_progress",
+                        lease_expires_at=now + timedelta(minutes=5),
+                    ),
+                    CustomerMemory(
+                        tenant_id=tenant_id, customer_id="cus_rls",
+                        memory_key="preferred_language", category="communication_preference",
+                        value="English", consented_by=memory_actor,
+                        consent_note="Test consent", expires_at=now + timedelta(days=1),
+                    ),
+                ])
+                await session.commit()
+
+        async with SessionFactory() as session:
+            await set_tenant_context(session, tenant_a)
+            assert len((await session.scalars(select(SupportCase))).all()) == 1
+            assert len((await session.scalars(select(AuditEvent))).all()) == 1
+            assert len((await session.scalars(select(IdempotencyRecord))).all()) == 1
+            assert len((await session.scalars(select(CustomerMemory))).all()) == 1
+
+        # A transaction with no tenant identity must see no tenant-owned rows.
+        async with SessionFactory() as session:
+            assert (await session.scalars(select(SupportCase))).all() == []
+            assert (await session.scalars(select(AuditEvent))).all() == []
+            assert (await session.scalars(select(IdempotencyRecord))).all() == []
+            assert (await session.scalars(select(CustomerMemory))).all() == []
+
+        # RLS WITH CHECK prevents writing a row for another tenant even if
+        # application code accidentally supplies a foreign tenant_id.
+        async with SessionFactory() as session:
+            await set_tenant_context(session, tenant_a)
+            session.add(SupportCase(
+                id=uuid4(), tenant_id=tenant_b, customer_id="cus_rls",
+                channel="live_chat", status="received", request_text="must be rejected",
+            ))
+            with pytest.raises(DBAPIError):
+                await session.commit()
+            await session.rollback()
+
+    finally:
+        for tenant_id in (tenant_a, tenant_b):
+            async with SessionFactory() as session:
+                await set_tenant_context(session, tenant_id)
+                await session.execute(delete(CustomerMemory).where(CustomerMemory.tenant_id == tenant_id))
+                await session.execute(delete(IdempotencyRecord).where(IdempotencyRecord.tenant_id == tenant_id))
+                await session.execute(delete(AuditEvent).where(AuditEvent.tenant_id == tenant_id))
+                await session.execute(delete(SupportCase).where(SupportCase.tenant_id == tenant_id))
+                await session.commit()
+        async with SessionFactory() as session:
+            await session.execute(delete(Tenant).where(Tenant.id.in_([tenant_a, tenant_b])))
+            await session.commit()
