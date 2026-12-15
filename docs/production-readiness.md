@@ -37,7 +37,7 @@ This project is being developed as a deployable application, not a chatbot sampl
 ### Identity and access
 - Add an administrative key-management workflow for rotation, revocation and expiry without direct database access.
 - Add role-based permissions for support agents, reviewers and administrators.
-- Replace shared synthetic fixtures with tenant-filtered repositories and add database-enforced tenant isolation (e.g. PostgreSQL row-level security).
+- Replace shared synthetic fixtures with real tenant-filtered repositories; RLS now adds a database-enforced boundary for the existing tenant-owned tables.
 - Add integration tests proving that disabled tenants and cross-tenant resource access are rejected.
 - Add rate limits, abuse controls and authentication telemetry.
 - Evaluate process pooling/managed MCP workers for scale; current per-request subprocess isolation prioritizes tenant separation over startup latency.
@@ -46,8 +46,8 @@ This project is being developed as a deployable application, not a chatbot sampl
 - Add lease heartbeats or another concurrency mechanism for workflows that may exceed the five-minute lease; add retention/cleanup for old idempotency records.
 - Add customer-reply/resume workflow for `awaiting_customer` decisions and a reviewer queue/list endpoint.\n- Add customer-requested consent withdrawal and full memory export/purge endpoints; individual memory-key deletion is implemented.
 - Validate review endpoint concurrency and checkpoint/database crash recovery under failure injection; the checkpoint update and relational DB transaction are not a single atomic transaction.
-- Enforce database-level row-level security for memory and other tenant-owned tables; current memory isolation is application-query enforced and must not be represented as PostgreSQL RLS.\n- Add encrypted-at-rest application-level memory/checkpoint protection using managed KMS, key rotation, backups and restore drills. Memory values currently use database storage encryption only where provided by the hosting platform.\n- Add scheduled physical cleanup for expired memory rows and a customer-wide memory export/purge workflow.
-- Encrypt sensitive checkpoint data and restrict checkpoint deserialization to safe types.
+- Add RLS policies and tenant-context tests whenever new tenant-owned tables are introduced. The custom tenant GUC is a defense-in-depth boundary, not protection against arbitrary SQL execution under the application role.\n- Add encrypted-at-rest application-level memory/checkpoint protection using managed KMS, key rotation, backups and restore drills. Memory values currently use database storage encryption only where provided by the hosting platform.\n- Add scheduled physical cleanup for expired memory rows and a customer-wide memory export/purge workflow.
+- Move LangGraph checkpoint storage from the current privileged `CHECKPOINT_DB_URI` to a dedicated least-privilege role, then apply checkpoint-specific access controls, encryption and safe deserialization.
 - Add database migration tests against empty and previously deployed schemas.
 - Validate recovery when LangGraph checkpoints and application database commits diverge; current idempotency does not provide true exactly-once execution.
 
@@ -68,7 +68,7 @@ This project is being developed as a deployable application, not a chatbot sampl
 - Validate provider behavior under quota exhaustion and model retirement; free-tier quota/availability is not an operational SLO.
 
 ## Release gates
-1. Unit and integration tests pass against real PostgreSQL, including concurrent idempotency requests, retries, lease recovery and tenant isolation.
+1. Unit and integration tests pass against real PostgreSQL, including concurrent idempotency requests, retries, lease recovery and RLS isolation tests run as a non-superuser, non-BYPASSRLS role.
 2. Migrations apply cleanly to an empty database and a previous release.
 3. Authorization tests prove tenant isolation and role enforcement.
 4. Agent evaluations pass on a versioned adversarial and business-case dataset.
