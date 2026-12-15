@@ -23,7 +23,7 @@ from app.db.models import AuditEvent, IdempotencyRecord, SupportCase
 from app.tools.customer_memory import (
     delete_customer_memory, get_customer_memory_context, save_customer_memory,
 )
-from app.db.session import SessionFactory, engine
+from app.db.session import SessionFactory, engine, set_tenant_context
 
 configure_logging()
 logger = structlog.get_logger()
@@ -162,6 +162,7 @@ async def reserve_idempotency(
     now = datetime.now(timezone.utc)
     proposed_case_id = uuid4()
     async with SessionFactory() as session:
+        await set_tenant_context(session, tenant_id)
         statement = (
             pg_insert(IdempotencyRecord)
             .values(
@@ -265,6 +266,7 @@ async def investigate_support_case(
         response_json = response.model_dump(mode="json")
 
         async with SessionFactory() as session:
+            await set_tenant_context(session, auth.tenant_id)
             record = await session.scalar(
                 select(IdempotencyRecord)
                 .where(
@@ -325,6 +327,7 @@ async def review_support_case(
     config = {"configurable": {"thread_id": thread_id}}
     try:
         async with SessionFactory() as session:
+            await set_tenant_context(session, auth.tenant_id)
             case = await session.scalar(
                 select(SupportCase)
                 .where(SupportCase.id == case_id, SupportCase.tenant_id == auth.tenant_id)
