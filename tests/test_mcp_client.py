@@ -74,6 +74,7 @@ async def test_mcp_adapter_does_not_return_another_customers_transaction():
         assert transaction["error"] == "Transaction not found for this customer"
     finally:
         async with SessionFactory() as session:
+            await set_tenant_context(session, tenant_id)
             await session.execute(
                 delete(AuditEvent).where(AuditEvent.tenant_id == tenant_id)
             )
