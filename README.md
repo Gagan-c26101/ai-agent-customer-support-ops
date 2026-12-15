@@ -62,7 +62,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-On a fresh local database volume, Compose creates a restricted `agentops_app` role for API/MCP data access and uses the database owner only for migrations. If you already have an older `postgres_data` volume, recreate it once with `docker compose down -v` before starting this RLS-enabled setup (this deletes local database data). Create a local tenant and API key. The plaintext key is printed once; keep it private.
+On a fresh local database volume, Compose creates a restricted `agentops_app` role for API/MCP application-table access. The database owner is still used for Alembic migrations and LangGraph checkpoint initialization; checkpoint-role isolation remains a production hardening task. If you already have an older `postgres_data` volume, recreate it once with `docker compose down -v` before starting this RLS-enabled setup (this deletes local database data). Create a local tenant and API key. The plaintext key is printed once; keep it private.
 
 ```bash
 docker compose exec api python -m scripts.create_tenant_key --tenant local-dev --name "Local Development"
