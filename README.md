@@ -13,7 +13,7 @@ AgentOps AI is a production-oriented customer-support operations platform built 
 - **Durable workflow state:** PostgreSQL-backed LangGraph checkpointer; sensitive cases pause with `interrupt()` and resume with an authenticated reviewer `Command`.
 - **Backend:** FastAPI, Pydantic, Python 3.11+.
 - **Data layer:** PostgreSQL persistence for support cases, reviewer decisions, tenant identities, API keys, consented customer memory, audit events and tenant-scoped idempotency records.
-- **Security:** tenant-scoped API keys; SHA-256 digests at rest; scope-based authorization; key revocation and expiry fields; explicit consent and bounded retention for customer memory; strict request validation; explicit CORS allowlist.
+- **Security:** tenant-scoped API keys; SHA-256 digests at rest; scope-based authorization; key revocation and expiry fields; explicit consent and bounded retention for customer memory; forced PostgreSQL RLS on tenant-owned application tables; dedicated non-superuser runtime DB role; strict request validation; explicit CORS allowlist.
 - **MCP integration:** dedicated FastMCP stdio subprocess per request, bound to authenticated tenant identity; tool calls are audited and read-only.
 - **Operations:** structured logs, request correlation IDs, health/readiness probes, Docker Compose and GitHub Actions CI.
 - **Current data:** synthetic customer and transaction fixtures only.
@@ -62,7 +62,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-Create a local tenant and API key. The plaintext key is printed once; keep it private.
+On a fresh local database volume, Compose creates a restricted `agentops_app` role for API/MCP data access and uses the database owner only for migrations. If you already have an older `postgres_data` volume, recreate it once with `docker compose down -v` before starting this RLS-enabled setup (this deletes local database data). Create a local tenant and API key. The plaintext key is printed once; keep it private.
 
 ```bash
 docker compose exec api python -m scripts.create_tenant_key --tenant local-dev --name "Local Development"
@@ -147,7 +147,7 @@ tests/          # Workflow, provider and API tests
 
 ## Production roadmap
 
-1. Tenant-scoped identity and authorization tests.
+1. Tenant-scoped identity, PostgreSQL RLS and authorization tests.
 2. Idempotent request processing and transactionally consistent workflow persistence.
 3. Tenant-bound MCP server/client integration and audited read-only tools.
 4. **LLM assessment:** optional Gemini structured output, bounded retries/timeouts, deterministic fallback and application-owned tool allowlist.
