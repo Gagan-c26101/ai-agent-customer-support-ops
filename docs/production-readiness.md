@@ -10,6 +10,7 @@ This project is being developed as a deployable application, not a chatbot sampl
 - Alembic migrations create support-case, audit-event, tenant, tenant-API-key and idempotency tables.
 - Tenant-scoped API keys are authenticated using one-way SHA-256 digests; plaintext secrets are generated once and never persisted.
 - API keys carry scopes and support expiry/revocation fields; disabled tenants and disabled/revoked/expired keys are rejected.
+- Tenant-scoped administrative endpoints create, list, rotate and revoke API keys; they only grant scopes held by the caller, reject self-rotation/self-revocation, return plaintext secrets once, and audit lifecycle changes. Bootstrap keys receive the key-management scope so an operator can provision restricted keys.
 - Authenticated tenant identity is derived from the API key, not a global tenant environment variable.
 - LangGraph thread IDs are namespaced by tenant.
 - Tenant-scoped idempotency records fingerprint request bodies, replay completed responses, reject mismatched-body key reuse and use expiring processing leases.
@@ -41,7 +42,7 @@ This project is being developed as a deployable application, not a chatbot sampl
 ## Required before external production traffic
 
 ### Identity and access
-- Add an administrative key-management workflow for rotation, revocation and expiry without direct database access.
+- Add a dedicated administrator role and approval policy for high-impact key-management operations; the current `admin:keys:manage` scope is the first access-control layer.
 - Add role-based permissions for support agents, reviewers and administrators.
 - Replace shared synthetic fixtures with real tenant-filtered repositories; RLS now adds a database-enforced boundary for the existing tenant-owned tables.
 - Add integration tests proving that disabled tenants and cross-tenant resource access are rejected.
