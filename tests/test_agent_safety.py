@@ -6,7 +6,7 @@ from app.agents.safety import contains_prompt_injection, prepare_untrusted_custo
 @pytest.mark.parametrize("value,placeholder", [
     ("Contact me at person@example.com", "[REDACTED_EMAIL]"),
     ("Call me at 9876543210", "[REDACTED_PHONE]"),
-    ("My ID is 123456789012", "[REDACTED_CARD_OR_ID]"),
+    ("My ID is 123456789012", "[REDACTED_GOVERNMENT_ID]"),
     ("Authorization: Bearer abcdefghijklmnopqrstuvwxyz123", "[REDACTED_TOKEN]"),
     ("Here is my api-secret_abcdefghijklmnop", "[REDACTED_SECRET]"),
 ])
