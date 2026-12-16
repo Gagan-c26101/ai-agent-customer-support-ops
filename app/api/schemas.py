@@ -62,12 +62,18 @@ class CustomerReplyRequest(BaseModel):
         return value
 
 
+class ReviewerAssignmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reviewer_key_id: UUID | None
+
+
 class ReviewQueueItem(BaseModel):
     case_id: UUID
     customer_id: str
     issue_type: str | None
     status: str
     priority: str
+    assigned_reviewer: str | None = None
     review_reason: str | None
     request_text: str
     created_at: datetime
