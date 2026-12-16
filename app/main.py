@@ -18,6 +18,7 @@ from app.api.schemas import (
     CustomerMemoryConsentRequest, CustomerMemoryExport, CustomerMemoryItem, CustomerMemoryWrite, CustomerReplyRequest, HumanReviewRequest, ReviewerAssignmentRequest, ReviewQueueItem, SupportRequest, SupportResponse,
 )
 from app.core.config import settings
+from app.core.checkpoint_security import build_checkpoint_serializer
 from app.core.logging import configure_logging
 from app.core.security import AuthContext, require_scope
 from app.db.models import AuditEvent, IdempotencyRecord, SupportCase, TenantAPIKey
@@ -34,7 +35,15 @@ IDEMPOTENCY_LEASE_SECONDS = 300
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     try:
-        async with AsyncPostgresSaver.from_conn_string(settings.checkpoint_db_uri) as checkpointer:
+        checkpoint_serde = build_checkpoint_serializer(
+            settings.checkpoint_encryption_keys,
+            settings.checkpoint_encryption_active_key_id,
+            settings.app_env,
+        )
+        async with AsyncPostgresSaver.from_conn_string(
+            settings.checkpoint_db_uri,
+            serde=checkpoint_serde,
+        ) as checkpointer:
             await checkpointer.setup()
             app.state.support_graph = build_graph(checkpointer=checkpointer)
             yield
