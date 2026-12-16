@@ -117,7 +117,13 @@ curl -X POST http://localhost:8000/api/v1/support/cases/<CASE_UUID>/review \\
   -d '{"decision":"approve","note":"Evidence checked; approve the support response."}'
 ```
 
-Allowed decisions are `approve`, `decline`, and `request_information`. The reviewer identity, decision, timestamp and note are persisted with an audit event. The original idempotent response cache is refreshed after review. A second review attempt receives HTTP 409. Approval authorizes only the support-response workflow; it never triggers a refund, payment, or wallet mutation. `request_information` marks the case `awaiting_customer`; a customer-reply/resume endpoint remains future work.
+Allowed decisions are `approve`, `decline`, and `request_information`. The reviewer identity, decision, timestamp and note are persisted with an audit event. The original idempotent response cache is refreshed after review. A second review attempt receives HTTP 409. Approval authorizes only the support-response workflow; it never triggers a refund, payment, or wallet mutation. `request_information` marks the case `awaiting_customer`.
+
+Reviewer operations:
+- `GET /api/v1/support/reviews?status_filter=awaiting_human_review&limit=50&offset=0` lists the authenticated tenant's pending review cases. Use `status_filter=awaiting_customer` for cases waiting on customers, or `all` for both queues. Maximum page size is 100.
+- `POST /api/v1/support/cases/<CASE_UUID>/customer-reply` accepts `{"message":"..."}` and requires `support:customer:reply` plus an `Idempotency-Key` header. It appends the reply to the case, resumes the same tenant-namespaced LangGraph thread, updates the case, and audits the event. Reusing the same key and body replays the saved response; reusing it with a different body returns HTTP 409.
+
+Bootstrap keys include the customer-reply scope. For production, issue it only to the authenticated customer channel/service, not ordinary reviewers. Reviewer assignment and workload balancing are not implemented yet; the queue is currently unassigned.
 
 ## MCP tools
 
