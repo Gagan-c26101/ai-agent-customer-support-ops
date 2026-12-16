@@ -7,7 +7,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, select, update
 
 from app.api.schemas import CustomerMemoryWrite
-from app.db.models import AuditEvent, CustomerMemory, Tenant
+from app.db.models import AuditEvent, CustomerMemory, CustomerMemoryConsent, Tenant
 from app.db.session import SessionFactory, set_tenant_context
 from app.tools.customer_memory import (
     delete_customer_memory,
@@ -147,6 +147,7 @@ async def test_memory_isolated_by_tenant_customer_and_expiry():
             async with SessionFactory() as session:
                 await set_tenant_context(session, tenant_id)
                 await session.execute(delete(CustomerMemory).where(CustomerMemory.tenant_id == tenant_id))
+                await session.execute(delete(CustomerMemoryConsent).where(CustomerMemoryConsent.tenant_id == tenant_id))
                 await session.execute(delete(AuditEvent).where(AuditEvent.tenant_id == tenant_id))
                 await session.commit()
         async with SessionFactory() as session:

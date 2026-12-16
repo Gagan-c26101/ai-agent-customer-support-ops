@@ -126,6 +126,18 @@ Reviewer operations:
 
 Bootstrap keys include the customer-reply scope. For production, issue it only to the authenticated customer channel/service, not ordinary reviewers. Assignment changes are audited. The queue does not yet implement workload balancing or automatic assignment.
 
+## Customer memory privacy and lifecycle
+
+Customer memory values are encrypted before database persistence. Production uses AWS KMS envelope encryption (AES-256 data keys, AES-256-GCM payload encryption, and tenant/customer/memory-key encryption context). Configure AWS_REGION and MEMORY_KMS_KEY_ID, and grant the runtime IAM role only kms:GenerateDataKey and kms:Decrypt on that key. Local development requires an explicit MEMORY_LOCAL_ENCRYPTION_KEY; never use local mode in production. Test mode uses a test-only key.
+
+- GET /api/v1/customers/{customer_id}/memory/export — export active memory; requires support:memory:export.
+- POST /api/v1/customers/{customer_id}/memory/consent — explicitly grant or re-grant consent; requires support:memory:consent.
+- POST /api/v1/customers/{customer_id}/memory/consent/withdraw — withdraw consent and atomically delete current memory; reads and writes remain blocked until fresh consent.
+- DELETE /api/v1/customers/{customer_id}/memory — permanently purge all memory items; requires support:memory:purge.
+- Run python -m scripts.cleanup_expired_memory every 15 minutes in the deployment scheduler to physically remove expired rows.
+
+New writes never persist plaintext values. Migration 0009 preserves pre-existing plaintext rows for a controlled migration window; do not onboard real customer data until all legacy rows have been re-encrypted. Follow docs/customer-memory-encryption.md before production. The local key is not a substitute for KMS.
+
 ## MCP tools
 
 The MCP server uses stdio and is deliberately not exposed as an unauthenticated HTTP endpoint. It is configured for one tenant process at a time. Available tools:

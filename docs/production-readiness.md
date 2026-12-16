@@ -39,6 +39,9 @@ This project is being developed as a deployable application, not a chatbot sampl
 - The API/MCP ORM connection uses a dedicated `NOSUPERUSER NOBYPASSRLS` runtime role; Alembic uses a separate privileged `MIGRATION_DATABASE_URL`.
 - `tenants` and `tenant_api_keys` remain authentication/control-plane tables outside these RLS policies because API-key lookup happens before tenant identity is established; access is restricted to trusted backend code.
 - Customer memory is stored separately from conversation/checkpoint history; writes require explicit consent and allowlisted non-sensitive categories.
+- New memory values use AES-256-GCM envelope encryption; production data keys are generated and wrapped by AWS KMS with tenant/customer/key-bound encryption context. Local development requires an explicit local key; test mode uses a test-only key.
+- Consent state is persisted per tenant/customer. Withdrawal blocks retrieval and writes, deletes existing memory in the same transaction, and is audited; reactivation requires a separate explicit consent endpoint.
+- Customer-wide export and purge endpoints are tenant-scoped, separately authorized and audited. A bounded cleanup command physically removes expired rows and records per-customer audit events.
 - Memory reads/writes/deletes are tenant- and customer-scoped in application queries, have dedicated API scopes, audit events and 1–90 day expiry filtering (30 days by default).
 - The agent retrieves only unexpired memory matching the authenticated tenant and customer; it never auto-saves raw conversations or model-generated memory.
 
@@ -55,11 +58,11 @@ This project is being developed as a deployable application, not a chatbot sampl
 ### Data and workflow durability
 - Add lease heartbeats or another concurrency mechanism for workflows that may exceed the five-minute lease; add retention/cleanup for old idempotency records.
 - Add reviewer workload balancing, automatic assignment and assignment-based queue filtering; assignment is currently manual.
-- Add customer-requested consent withdrawal and full memory export/purge endpoints; individual memory-key deletion is implemented.
+- Re-encrypt legacy plaintext memory rows using the KMS migration runbook before external traffic; migration 0009 preserves old rows temporarily to avoid silent data loss.
 - Validate review endpoint concurrency and checkpoint/database crash recovery under failure injection; the checkpoint update and relational DB transaction are not a single atomic transaction.
 - Add RLS policies and tenant-context tests whenever new tenant-owned tables are introduced. The custom tenant GUC is a defense-in-depth boundary, not protection against arbitrary SQL execution under the application role.
-- Add encrypted-at-rest application-level memory/checkpoint protection using managed KMS, key rotation, backups and restore drills. Memory values currently use database storage encryption only where provided by the hosting platform.
-- Add scheduled physical cleanup for expired memory rows and a customer-wide memory export/purge workflow.
+- Add checkpoint encryption, managed KMS key-rotation automation, backups and restore drills. Customer-memory encryption is implemented; checkpoint storage remains separately protected only by database/hosting controls.
+- Schedule the implemented scripts.cleanup_expired_memory command every 15 minutes in the deployment platform.
 - Move LangGraph checkpoint storage from the current privileged `CHECKPOINT_DB_URI` to a dedicated least-privilege role, then apply checkpoint-specific access controls, encryption and safe deserialization.
 - Add database migration tests against empty and previously deployed schemas.
 - Validate recovery when LangGraph checkpoints and application database commits diverge; current idempotency does not provide true exactly-once execution.
