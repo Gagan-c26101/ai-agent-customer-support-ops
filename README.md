@@ -88,7 +88,19 @@ Health endpoints:
 - GET /health/live
 - GET /health/ready
 
-The support endpoint requires a tenant-scoped key with the `support:investigate` scope and an `Idempotency-Key` header. Reuse the same key for retries of the same request; a different body with the same key returns HTTP 409. A completed request replays its original response. A concurrent request is rejected while the first is processing. Expired processing leases can be reclaimed after a worker crash. API-key secrets are never stored in plaintext. Keys can be disabled or revoked in the database; an administrative key-management API is still planned.
+The support endpoint requires a tenant-scoped key with the `support:investigate` scope and an `Idempotency-Key` header. Reuse the same key for retries of the same request; a different body with the same key returns HTTP 409. A completed request replays its original response. A concurrent request is rejected while the first is processing. Expired processing leases can be reclaimed after a worker crash. API-key secrets are never stored in plaintext. Keys can be created, listed, rotated and revoked through the tenant-scoped administrative API. The plaintext secret is returned only at creation/rotation and cannot be retrieved later. Bootstrap-created keys include the `admin:keys:manage` scope; create restricted operational keys for application integrations and keep the administrator key offline.
+
+
+### Administrative API-key lifecycle
+
+All endpoints below require a tenant API key with the `admin:keys:manage` scope. The authenticated tenant is derived from that key; callers cannot select another tenant.
+
+- `POST /api/v1/admin/api-keys` — create a key with explicit scopes and an expiry of 1–365 days (90 by default).
+- `GET /api/v1/admin/api-keys` — list key metadata for the current tenant. Secret hashes are never returned.
+- `POST /api/v1/admin/api-keys/{key_id}/rotate` — atomically revoke an active key and create a replacement with the same scopes and expiry.
+- `POST /api/v1/admin/api-keys/{key_id}/revoke` — revoke a key immediately.
+
+A key administrator can only grant scopes already present on its own key. Self-revocation and self-rotation are rejected to reduce accidental administrator lockout. Create a second administrator key before rotating or revoking an existing administrator key. Creation and lifecycle changes write audit events. Store the returned plaintext secret securely; it is shown once.
 
 ### Human review and resume
 
