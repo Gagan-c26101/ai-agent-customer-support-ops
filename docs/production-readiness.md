@@ -41,6 +41,7 @@ This project is being developed as a deployable application, not a chatbot sampl
 - The API/MCP ORM connection uses a dedicated `NOSUPERUSER NOBYPASSRLS` runtime role; Alembic uses a separate privileged `MIGRATION_DATABASE_URL`.
 - `tenants` and `tenant_api_keys` remain authentication/control-plane tables outside these RLS policies because API-key lookup happens before tenant identity is established; access is restricted to trusted backend code.
 - Customer memory is stored separately from conversation/checkpoint history; writes require explicit consent and allowlisted non-sensitive categories.
+- New LangGraph checkpoint and pending-write payloads use AES-256-GCM serialization when a keyring is configured; production startup fails without it, and key IDs support staged rotation. Legacy unencrypted checkpoint payloads are not retroactively encrypted; see `docs/checkpoint-encryption.md`.
 - New memory values use AES-256-GCM envelope encryption; production data keys are generated and wrapped by AWS KMS with tenant/customer/key-bound encryption context. Local development requires an explicit local key; test mode uses a test-only key.
 - Consent state is persisted per tenant/customer. Withdrawal blocks retrieval and writes, deletes existing memory in the same transaction, and is audited; reactivation requires a separate explicit consent endpoint.
 - Customer-wide export and purge endpoints are tenant-scoped, separately authorized and audited. A bounded cleanup command physically removes expired rows and records per-customer audit events.
@@ -63,7 +64,7 @@ This project is being developed as a deployable application, not a chatbot sampl
 - Re-encrypt legacy plaintext memory rows using the KMS migration runbook before external traffic; migration 0009 preserves old rows temporarily to avoid silent data loss.
 - Validate review endpoint concurrency and checkpoint/database crash recovery under failure injection; the checkpoint update and relational DB transaction are not a single atomic transaction.
 - Add RLS policies and tenant-context tests whenever new tenant-owned tables are introduced. The custom tenant GUC is a defense-in-depth boundary, not protection against arbitrary SQL execution under the application role.
-- Add checkpoint encryption, managed KMS key-rotation automation, backups and restore drills. Customer-memory encryption is implemented; checkpoint storage remains separately protected only by database/hosting controls.
+- Complete legacy checkpoint inventory and a tested offline re-serialization or retention-based retirement before storing real customer data; checkpoint metadata columns, database logs and backups need separate protection. Automate key rotation and complete backup/restore drills.
 - Schedule the implemented scripts.cleanup_expired_memory command every 15 minutes in the deployment platform.
 - Move LangGraph checkpoint storage from the current privileged `CHECKPOINT_DB_URI` to a dedicated least-privilege role, then apply checkpoint-specific access controls, encryption and safe deserialization.
 - Add database migration tests against empty and previously deployed schemas.
