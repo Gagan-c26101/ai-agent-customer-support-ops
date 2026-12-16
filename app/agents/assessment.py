@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 import structlog
 
 from app.core.config import settings
-from app.agents.safety import prepare_untrusted_customer_content, redact_pii
+from app.agents.safety import contains_prompt_injection, prepare_untrusted_customer_content, redact_pii
 
 
 logger = structlog.get_logger()
@@ -96,6 +96,9 @@ def _create_structured_model():
 async def assess_case(message: str) -> AssessmentResult:
     """Call Gemini with bounded attempts and always return a validated assessment."""
     fallback = deterministic_assessment(message)
+    if contains_prompt_injection(message):
+        logger.warning("llm_assessment_blocked_prompt_injection")
+        return fallback
     if settings.llm_provider != "gemini" or not settings.gemini_api_key:
         return fallback
 
