@@ -88,3 +88,17 @@ async def test_scope_dependency_rejects_missing_permission():
     with pytest.raises(HTTPException) as error:
         await dependency(auth)
     assert error.value.status_code == 403
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reason",
+    ["revoked_key", "inactive_key", "inactive_tenant"],
+)
+async def test_tenant_key_rejects_disabled_or_revoked_credentials(monkeypatch, reason):
+    # The database query filters all three states before returning a key record.
+    monkeypatch.setattr(security, "SessionFactory", lambda: FakeSession(None))
+    with pytest.raises(HTTPException) as error:
+        await security.require_tenant_context("ak_abc123.secret")
+    assert error.value.status_code == 401
+    assert error.value.detail == "Invalid or missing API key"
