@@ -138,6 +138,12 @@ Customer memory values are encrypted before database persistence. Production use
 
 New writes never persist plaintext values. Migration 0009 preserves pre-existing plaintext rows for a controlled migration window; do not onboard real customer data until all legacy rows have been re-encrypted. Follow docs/customer-memory-encryption.md before production. The local key is not a substitute for KMS.
 
+## Agent safety and evaluation
+
+Customer text is always treated as untrusted data. Before optional Gemini assessment, the service redacts common email, phone, long numeric identifier/card-like sequences, bearer tokens and API-secret patterns. The sanitized text is JSON-encoded for classification; common prompt-injection phrases are detected as a signal but cannot grant tool access or change application policy. The model receives no tools. Its returned summary is PII-redacted again. Deterministic rules own transaction extraction, read-only MCP tool selection and human-review routing.
+
+Run the deterministic baseline evaluation suite with `pytest tests/test_agent_evaluation.py -q`. It reports classification accuracy and escalation precision/recall against a versioned small fixture corpus. This is a regression baseline, not a statistically representative production evaluation. Regex-based PII handling is defense-in-depth and must be supplemented with reviewed data governance and stronger detection before real customer data is sent to an external provider.
+
 ## MCP tools
 
 The MCP server uses stdio and is deliberately not exposed as an unauthenticated HTTP endpoint. It is configured for one tenant process at a time. Available tools:

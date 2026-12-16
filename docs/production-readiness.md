@@ -25,7 +25,9 @@ This project is being developed as a deployable application, not a chatbot sampl
 - Optional Gemini structured assessment is integrated through LangChain using a strict Pydantic schema (issue type, priority, confidence and summary).
 - Gemini calls use a bounded timeout and configurable maximum of three attempts; provider initialization, timeout, provider and validation failures fall back to deterministic classification.
 - Gemini is disabled by default and requires an explicit provider setting and API key.
-- Model input treats customer text as untrusted data. The model has no MCP tools; an application-owned allowlist selects read-only lookups, while sensitive refund and critical-priority escalation remain enforced by application code.
+- Model input treats customer text as untrusted data. Before external Gemini calls, common direct identifiers and credentials (email, phone, long numeric IDs/card-like sequences, bearer tokens and API-secret patterns) are redacted; content is JSON-encoded rather than relying on XML delimiter boundaries. Common prompt-injection markers are detected as a testable signal, but never grant authority or tool access. Model output summaries are also PII-redacted.
+- The model has no MCP tools; an application-owned allowlist selects read-only lookups, while sensitive refund and critical-priority escalation remain enforced by application code.
+- A versioned deterministic evaluation corpus checks issue classification and escalation routing, with explicit accuracy, precision and recall metrics; it is a baseline harness, not a substitute for human-reviewed real-world evaluations.
 - Provider selection and assessment metadata are included in the API response and case audit event.
 - Unit tests cover deterministic classification, structured assessment, prompt-injection framing, provider timeout, retry exhaustion and disabled-provider behavior.
 - Sensitive cases pause at a durable LangGraph `interrupt()` checkpoint and resume using `Command(resume=...)` after a reviewer decision.
@@ -68,9 +70,9 @@ This project is being developed as a deployable application, not a chatbot sampl
 - Validate recovery when LangGraph checkpoints and application database commits diverge; current idempotency does not provide true exactly-once execution.
 
 ### Agent safety and evaluation
-- Build a versioned evaluation dataset covering business cases, ambiguity, adversarial prompt injection, multilingual messages, tool-selection correctness and escalation precision/recall.
+- Expand the initial versioned evaluation dataset to include reviewed production-like cases, multilingual messages, tool-selection correctness, model-vs-human labels, and confidence/calibration analysis. The checked-in corpus is a small deterministic baseline only.
 - Measure model accuracy, deterministic-fallback quality, false escalations and missed escalations against an agreed baseline.
-- Add PII detection/redaction and explicit policy checks before sending support text to an external model.
+- Expand PII redaction coverage with a maintained detection library and jurisdiction-specific rules; current deterministic regexes are defense-in-depth, not a guarantee that all sensitive data is detected.
 - Review Gemini data handling, retention, regional processing, contractual terms and account configuration before enabling it for any real customer data.
 - Treat customer text, retrieved documents and tool output as untrusted data.
 - Keep payment/refund execution outside the agent; require a separately authenticated approval service.
