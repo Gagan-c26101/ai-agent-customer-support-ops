@@ -49,6 +49,30 @@ class HumanReviewRequest(BaseModel):
 
 
 
+
+class CustomerReplyRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    message: str = Field(min_length=5, max_length=4000)
+
+    @field_validator("message")
+    @classmethod
+    def reject_blank_reply(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Customer reply cannot be blank")
+        return value
+
+
+class ReviewQueueItem(BaseModel):
+    case_id: UUID
+    customer_id: str
+    issue_type: str | None
+    status: str
+    priority: str
+    review_reason: str | None
+    request_text: str
+    created_at: datetime
+
+
 class CustomerMemoryWrite(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     memory_key: str = Field(min_length=3, max_length=64, pattern=r"^[a-z][a-z0-9_]*$")
