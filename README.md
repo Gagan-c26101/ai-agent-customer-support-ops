@@ -121,9 +121,10 @@ Allowed decisions are `approve`, `decline`, and `request_information`. The revie
 
 Reviewer operations:
 - `GET /api/v1/support/reviews?status_filter=awaiting_human_review&limit=50&offset=0` lists the authenticated tenant's pending review cases. Use `status_filter=awaiting_customer` for cases waiting on customers, or `all` for both queues. Maximum page size is 100.
+- `PUT /api/v1/support/cases/<CASE_UUID>/assignment` accepts `{"reviewer_key_id":"<UUID>"}` to assign a pending case, or `{"reviewer_key_id":null}` to unassign it. The target must be an active reviewer key in the same tenant. Once assigned, only that reviewer key can submit the review decision.
 - `POST /api/v1/support/cases/<CASE_UUID>/customer-reply` accepts `{"message":"..."}` and requires `support:customer:reply` plus an `Idempotency-Key` header. It appends the reply to the case, resumes the same tenant-namespaced LangGraph thread, updates the case, and audits the event. Reusing the same key and body replays the saved response; reusing it with a different body returns HTTP 409.
 
-Bootstrap keys include the customer-reply scope. For production, issue it only to the authenticated customer channel/service, not ordinary reviewers. Reviewer assignment and workload balancing are not implemented yet; the queue is currently unassigned.
+Bootstrap keys include the customer-reply scope. For production, issue it only to the authenticated customer channel/service, not ordinary reviewers. Assignment changes are audited. The queue does not yet implement workload balancing or automatic assignment.
 
 ## MCP tools
 
