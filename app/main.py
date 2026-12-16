@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 import structlog
 
 from app.agents.graph import build_graph
+from app.api.admin_keys import router as admin_keys_router
 from app.api.schemas import (
     CustomerMemoryItem, CustomerMemoryWrite, HumanReviewRequest, SupportRequest, SupportResponse,
 )
@@ -47,6 +48,7 @@ app = FastAPI(
     description="Tenant-scoped LangGraph support operations with resumable human review",
     lifespan=lifespan,
 )
+app.include_router(admin_keys_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.allowed_origins,
