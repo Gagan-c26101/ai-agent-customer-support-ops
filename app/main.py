@@ -15,12 +15,12 @@ import structlog
 from app.agents.graph import build_graph
 from app.api.admin_keys import router as admin_keys_router
 from app.api.schemas import (
-    CustomerMemoryItem, CustomerMemoryWrite, CustomerReplyRequest, HumanReviewRequest, ReviewQueueItem, SupportRequest, SupportResponse,
+    CustomerMemoryItem, CustomerMemoryWrite, CustomerReplyRequest, HumanReviewRequest, ReviewerAssignmentRequest, ReviewQueueItem, SupportRequest, SupportResponse,
 )
 from app.core.config import settings
 from app.core.logging import configure_logging
 from app.core.security import AuthContext, require_scope
-from app.db.models import AuditEvent, IdempotencyRecord, SupportCase
+from app.db.models import AuditEvent, IdempotencyRecord, SupportCase, TenantAPIKey
 from app.tools.customer_memory import (
     delete_customer_memory, get_customer_memory_context, save_customer_memory,
 )
@@ -339,6 +339,8 @@ async def review_support_case(
                 raise HTTPException(status_code=404, detail="Support case not found")
             if case.status != "awaiting_human_review":
                 raise HTTPException(status_code=409, detail="This case is not awaiting human review")
+            if case.assigned_reviewer and case.assigned_reviewer != str(auth.key_id):
+                raise HTTPException(status_code=403, detail="This case is assigned to another reviewer")
 
             snapshot = await request.app.state.support_graph.aget_state(config)
             if "human_review" not in snapshot.next:
@@ -421,6 +423,7 @@ async def list_review_queue(
                 issue_type=case.issue_type,
                 status=case.status,
                 priority="review",
+                assigned_reviewer=case.assigned_reviewer,
                 review_reason=case.review_reason,
                 request_text=case.request_text,
                 created_at=case.created_at,
@@ -534,3 +537,65 @@ async def resume_after_customer_reply(
     except Exception:
         logger.exception("support_customer_reply_resume_failed", tenant_id=auth.tenant_id, case_id=str(case_id))
         raise HTTPException(status_code=500, detail="Unable to resume the support case. Retry with the same Idempotency-Key.")
+
+
+@app.put(
+    "/api/v1/support/cases/{case_id}/assignment",
+    response_model=ReviewQueueItem,
+    tags=["human review"],
+)
+async def assign_support_case(
+    case_id: UUID,
+    payload: ReviewerAssignmentRequest,
+    auth: AuthContext = Depends(require_scope("support:review")),
+):
+    """Assign or unassign a pending case to an active reviewer key in this tenant."""
+    async with SessionFactory() as session:
+        await set_tenant_context(session, auth.tenant_id)
+        case = await session.scalar(
+            select(SupportCase)
+            .where(SupportCase.id == case_id, SupportCase.tenant_id == auth.tenant_id)
+            .with_for_update()
+        )
+        if case is None:
+            raise HTTPException(status_code=404, detail="Support case not found")
+        if case.status != "awaiting_human_review":
+            raise HTTPException(status_code=409, detail="Only cases awaiting human review can be assigned")
+        if payload.reviewer_key_id is not None:
+            reviewer = await session.scalar(
+                select(TenantAPIKey).where(
+                    TenantAPIKey.id == payload.reviewer_key_id,
+                    TenantAPIKey.tenant_id == auth.tenant_id,
+                    TenantAPIKey.is_active.is_(True),
+                    TenantAPIKey.revoked_at.is_(None),
+                )
+            )
+            if (
+                reviewer is None
+                or "support:review" not in (reviewer.scopes or [])
+                or (reviewer.expires_at is not None and reviewer.expires_at <= datetime.now(timezone.utc))
+            ):
+                raise HTTPException(status_code=422, detail="Reviewer key must be active and have support:review scope")
+            case.assigned_reviewer = str(reviewer.id)
+        else:
+            case.assigned_reviewer = None
+        session.add(AuditEvent(
+            tenant_id=auth.tenant_id,
+            actor_type=f"api_key:{auth.key_id}",
+            event_type="support.case.assigned" if case.assigned_reviewer else "support.case.unassigned",
+            resource_id=str(case_id),
+            event_metadata={"assigned_reviewer": case.assigned_reviewer},
+        ))
+        await session.commit()
+        await session.refresh(case)
+        return ReviewQueueItem(
+            case_id=case.id,
+            customer_id=case.customer_id,
+            issue_type=case.issue_type,
+            status=case.status,
+            priority="review",
+            assigned_reviewer=case.assigned_reviewer,
+            review_reason=case.review_reason,
+            request_text=case.request_text,
+            created_at=case.created_at,
+        )
