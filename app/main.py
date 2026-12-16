@@ -633,7 +633,6 @@ async def assign_support_case(
             event_metadata={"assigned_reviewer": case.assigned_reviewer},
         ))
         await session.commit()
-        await session.refresh(case)
         return ReviewQueueItem(
             case_id=case.id,
             customer_id=case.customer_id,
