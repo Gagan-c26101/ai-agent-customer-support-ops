@@ -1,0 +1,249 @@
+import os
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import delete, select
+from starlette.requests import Request
+
+from app.api.schemas import CustomerReplyRequest, ReviewerAssignmentRequest
+from app.core.security import AuthContext
+from app.db.models import AuditEvent, IdempotencyRecord, SupportCase, Tenant, TenantAPIKey
+from app.db.session import SessionFactory, set_tenant_context
+from app.main import assign_support_case, resume_after_customer_reply
+
+
+pytestmark = pytest.mark.skipif(
+    not os.getenv("DATABASE_URL"),
+    reason="PostgreSQL lifecycle integration tests require DATABASE_URL",
+)
+
+
+async def create_tenant(tenant_id: str) -> None:
+    async with SessionFactory() as session:
+        session.add(Tenant(id=tenant_id, display_name="Review Lifecycle Integration"))
+        await session.commit()
+
+
+async def cleanup_tenant(tenant_id: str) -> None:
+    async with SessionFactory() as session:
+        await set_tenant_context(session, tenant_id)
+        await session.execute(delete(IdempotencyRecord).where(IdempotencyRecord.tenant_id == tenant_id))
+        await session.execute(delete(AuditEvent).where(AuditEvent.tenant_id == tenant_id))
+        await session.execute(delete(SupportCase).where(SupportCase.tenant_id == tenant_id))
+        await session.execute(delete(TenantAPIKey).where(TenantAPIKey.tenant_id == tenant_id))
+        await session.commit()
+    async with SessionFactory() as session:
+        await session.execute(delete(Tenant).where(Tenant.id == tenant_id))
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_reviewer_assignment_persists_and_audits_assignment_and_unassignment():
+    tenant_id = f"review-assignment-{uuid4()}"
+    case_id = uuid4()
+    reviewer_id = uuid4()
+    actor_id = uuid4()
+    await create_tenant(tenant_id)
+
+    try:
+        async with SessionFactory() as session:
+            await set_tenant_context(session, tenant_id)
+            session.add_all([
+                TenantAPIKey(
+                    id=reviewer_id,
+                    tenant_id=tenant_id,
+                    key_prefix=f"rv{uuid4().hex[:10]}",
+                    key_hash="a" * 64,
+                    scopes=["support:review"],
+                ),
+                SupportCase(
+                    id=case_id,
+                    tenant_id=tenant_id,
+                    customer_id="customer_123",
+                    channel="live_chat",
+                    status="awaiting_human_review",
+                    request_text="Please investigate this payment.",
+                    review_reason="Payment reconciliation requires review",
+                ),
+            ])
+            await session.commit()
+
+        auth = AuthContext(tenant_id=tenant_id, key_id=actor_id, scopes=frozenset({"support:review"}))
+        assigned = await assign_support_case(
+            case_id, ReviewerAssignmentRequest(reviewer_key_id=reviewer_id), auth
+        )
+        assert assigned.assigned_reviewer == str(reviewer_id)
+
+        unassigned = await assign_support_case(
+            case_id, ReviewerAssignmentRequest(reviewer_key_id=None), auth
+        )
+        assert unassigned.assigned_reviewer is None
+
+        async with SessionFactory() as session:
+            await set_tenant_context(session, tenant_id)
+            case = await session.get(SupportCase, case_id)
+            events = (
+                await session.scalars(
+                    select(AuditEvent)
+                    .where(AuditEvent.tenant_id == tenant_id, AuditEvent.resource_id == str(case_id))
+                    .order_by(AuditEvent.created_at)
+                )
+            ).all()
+            assert case is not None
+            assert case.assigned_reviewer is None
+            assert [event.event_type for event in events] == [
+                "support.case.assigned",
+                "support.case.unassigned",
+            ]
+    finally:
+        await cleanup_tenant(tenant_id)
+
+
+class FakeSupportGraph:
+    def __init__(self):
+        self.calls = []
+
+    async def ainvoke(self, state, config):
+        self.calls.append((state, config))
+        return {
+            "issue_type": "account_access",
+            "diagnosis": "The customer supplied the requested account details.",
+            "response": "Thank you. We have updated the case.",
+            "status": "resolved",
+            "priority": "normal",
+            "confidence": 0.95,
+            "case_summary": "Account access follow-up",
+            "model_provider": "deterministic",
+        }
+
+
+@pytest.mark.asyncio
+async def test_customer_reply_resumes_persists_audits_and_replays_idempotently():
+    tenant_id = f"customer-reply-{uuid4()}"
+    case_id = uuid4()
+    actor_id = uuid4()
+    idempotency_key = "customer-reply-123"
+    await create_tenant(tenant_id)
+    graph = FakeSupportGraph()
+    request_app = SimpleNamespace(state=SimpleNamespace(support_graph=graph))
+    request = Request({
+        "type": "http",
+        "method": "POST",
+        "path": f"/api/v1/support/cases/{case_id}/customer-reply",
+        "headers": [],
+        "query_string": b"",
+        "app": request_app,
+        "state": {"request_id": "review-lifecycle-test"},
+    })
+    auth = AuthContext(
+        tenant_id=tenant_id,
+        key_id=actor_id,
+        scopes=frozenset({"support:customer:reply"}),
+    )
+    payload = CustomerReplyRequest(message="The bank reference is now available.")
+
+    try:
+        async with SessionFactory() as session:
+            await set_tenant_context(session, tenant_id)
+            session.add(SupportCase(
+                id=case_id,
+                tenant_id=tenant_id,
+                customer_id="customer_456",
+                channel="email",
+                status="awaiting_customer",
+                request_text="Please provide the bank reference.",
+                response_text="We need one more detail.",
+            ))
+            await session.commit()
+
+        first = await resume_after_customer_reply(
+            case_id, payload, request, idempotency_key, auth
+        )
+        replay = await resume_after_customer_reply(
+            case_id, payload, request, idempotency_key, auth
+        )
+
+        assert first.status == "resolved"
+        assert replay.model_dump(mode="json") == first.model_dump(mode="json")
+        assert len(graph.calls) == 1
+        state, config = graph.calls[0]
+        assert "Customer follow-up: The bank reference is now available." in state["message"]
+        assert config["configurable"]["thread_id"] == f"{tenant_id}:{case_id}"
+
+        async with SessionFactory() as session:
+            await set_tenant_context(session, tenant_id)
+            case = await session.get(SupportCase, case_id)
+            record = await session.scalar(
+                select(IdempotencyRecord).where(
+                    IdempotencyRecord.tenant_id == tenant_id,
+                    IdempotencyRecord.idempotency_key == f"reply:{idempotency_key}",
+                )
+            )
+            events = (
+                await session.scalars(
+                    select(AuditEvent).where(
+                        AuditEvent.tenant_id == tenant_id,
+                        AuditEvent.resource_id == str(case_id),
+                    )
+                )
+            ).all()
+            assert case is not None
+            assert case.status == "resolved"
+            assert "Customer follow-up:" in case.request_text
+            assert record is not None
+            assert record.status == "completed"
+            assert record.response_json["status"] == "resolved"
+            assert [event.event_type for event in events] == ["support.case.customer_replied"]
+    finally:
+        await cleanup_tenant(tenant_id)
+
+
+@pytest.mark.asyncio
+async def test_customer_reply_rejects_case_from_another_tenant():
+    owner_tenant = f"customer-reply-owner-{uuid4()}"
+    other_tenant = f"customer-reply-other-{uuid4()}"
+    case_id = uuid4()
+    await create_tenant(owner_tenant)
+    await create_tenant(other_tenant)
+    request = Request({
+        "type": "http",
+        "method": "POST",
+        "path": f"/api/v1/support/cases/{case_id}/customer-reply",
+        "headers": [],
+        "query_string": b"",
+        "app": SimpleNamespace(state=SimpleNamespace(support_graph=FakeSupportGraph())),
+        "state": {"request_id": "review-lifecycle-test"},
+    })
+    auth = AuthContext(
+        tenant_id=other_tenant,
+        key_id=uuid4(),
+        scopes=frozenset({"support:customer:reply"}),
+    )
+
+    try:
+        async with SessionFactory() as session:
+            await set_tenant_context(session, owner_tenant)
+            session.add(SupportCase(
+                id=case_id,
+                tenant_id=owner_tenant,
+                customer_id="customer_789",
+                channel="web_form",
+                status="awaiting_customer",
+                request_text="Original request.",
+            ))
+            await session.commit()
+
+        with pytest.raises(HTTPException) as error:
+            await resume_after_customer_reply(
+                case_id,
+                CustomerReplyRequest(message="Here is the additional information."),
+                request,
+                "cross-tenant-reply",
+                auth,
+            )
+        assert error.value.status_code == 404
+    finally:
+        await cleanup_tenant(owner_tenant)
+        await cleanup_tenant(other_tenant)
