@@ -7,11 +7,11 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select
 from starlette.requests import Request
 
-from app.api.schemas import CustomerReplyRequest, ReviewerAssignmentRequest
+from app.api.schemas import CustomerReplyRequest, HumanReviewRequest, ReviewerAssignmentRequest
 from app.core.security import AuthContext
 from app.db.models import AuditEvent, IdempotencyRecord, SupportCase, Tenant, TenantAPIKey
 from app.db.session import SessionFactory, set_tenant_context
-from app.main import assign_support_case, resume_after_customer_reply
+from app.main import assign_support_case, resume_after_customer_reply, review_support_case
 
 
 pytestmark = pytest.mark.skipif(
@@ -311,3 +311,68 @@ async def test_assignment_rejects_cross_tenant_case_and_reviewer_key():
     finally:
         await cleanup_tenant(owner_tenant)
         await cleanup_tenant(other_tenant)
+
+
+
+@pytest.mark.asyncio
+async def test_only_assigned_reviewer_can_decide_case():
+    tenant_id = f"review-decision-{uuid4()}"
+    case_id = uuid4()
+    assigned_reviewer_id = uuid4()
+    other_reviewer_id = uuid4()
+    await create_tenant(tenant_id)
+
+    class UnusedGraph:
+        async def aget_state(self, _config):
+            raise AssertionError("Graph must not be accessed by an unassigned reviewer")
+
+        async def ainvoke(self, *_args, **_kwargs):
+            raise AssertionError("Graph must not be resumed by an unassigned reviewer")
+
+    request = Request({
+        "type": "http",
+        "method": "POST",
+        "path": f"/api/v1/support/cases/{case_id}/review",
+        "headers": [],
+        "query_string": b"",
+        "app": SimpleNamespace(state=SimpleNamespace(support_graph=UnusedGraph())),
+        "state": {"request_id": "review-assignment-authorization-test"},
+    })
+    auth = AuthContext(
+        tenant_id=tenant_id,
+        key_id=other_reviewer_id,
+        scopes=frozenset({"support:review"}),
+    )
+
+    try:
+        async with SessionFactory() as session:
+            await set_tenant_context(session, tenant_id)
+            session.add(SupportCase(
+                id=case_id,
+                tenant_id=tenant_id,
+                customer_id="customer_review_auth",
+                channel="email",
+                status="awaiting_human_review",
+                request_text="Please review this payment case.",
+                assigned_reviewer=str(assigned_reviewer_id),
+            ))
+            await session.commit()
+
+        with pytest.raises(HTTPException) as error:
+            await review_support_case(
+                case_id,
+                HumanReviewRequest(decision="approve", note="Reviewed"),
+                request,
+                auth,
+            )
+        assert error.value.status_code == 403
+
+        async with SessionFactory() as session:
+            await set_tenant_context(session, tenant_id)
+            case = await session.get(SupportCase, case_id)
+            assert case is not None
+            assert case.status == "awaiting_human_review"
+            assert case.review_decision is None
+            assert case.reviewed_by is None
+    finally:
+        await cleanup_tenant(tenant_id)
