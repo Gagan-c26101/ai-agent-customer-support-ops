@@ -25,7 +25,7 @@ This project is being developed as a deployable application, not a chatbot sampl
 - Optional Gemini structured assessment is integrated through LangChain using a strict Pydantic schema (issue type, priority, confidence and summary).
 - Gemini calls use a bounded timeout and configurable maximum of three attempts; provider initialization, timeout, provider and validation failures fall back to deterministic classification.
 - Gemini is disabled by default and requires an explicit provider setting and API key.
-- Model input treats customer text as untrusted data. Before external Gemini calls, common direct identifiers and credentials (email, phone, long numeric IDs/card-like sequences, bearer tokens and API-secret patterns) are redacted; content is JSON-encoded rather than relying on XML delimiter boundaries. Common prompt-injection markers are detected as a testable signal, but never grant authority or tool access. Model output summaries are also PII-redacted.
+- Model input treats customer text as untrusted data. Before external Gemini calls, common direct identifiers and credentials (email, phone, long numeric IDs/card-like sequences, bearer tokens and API-secret patterns) are redacted; content is JSON-encoded rather than relying on XML delimiter boundaries. Common prompt-injection markers are detected before provider initialization; matching requests are blocked from external Gemini calls and use deterministic classification. The signal is also included in the untrusted JSON framing for non-matching messages. Model output summaries are also PII-redacted.
 - The model has no MCP tools; an application-owned allowlist selects read-only lookups, while sensitive refund and critical-priority escalation remain enforced by application code.
 - A versioned deterministic evaluation corpus checks issue classification and escalation routing, with explicit accuracy, precision and recall metrics; it is a baseline harness, not a substitute for human-reviewed real-world evaluations.
 - Provider selection and assessment metadata are included in the API response and case audit event.
@@ -75,7 +75,7 @@ This project is being developed as a deployable application, not a chatbot sampl
 - Measure model accuracy, deterministic-fallback quality, false escalations and missed escalations against an agreed baseline.
 - Expand PII redaction coverage with a maintained detection library and jurisdiction-specific rules; current deterministic regexes are defense-in-depth, not a guarantee that all sensitive data is detected.
 - Review Gemini data handling, retention, regional processing, contractual terms and account configuration before enabling it for any real customer data.
-- Treat customer text, retrieved documents and tool output as untrusted data.
+- Treat customer text, retrieved documents and tool output as untrusted data. Expand and validate prompt-injection detection against multilingual, obfuscated and indirect attacks; the current marker list is a narrow hard-block layer, not a comprehensive detector.
 - Keep payment/refund execution outside the agent; require a separately authenticated approval service.
 - Never expose secrets, internal prompts or other tenants' records to the model.
 
