@@ -13,6 +13,11 @@ from app.tools.customer_memory import (
     delete_customer_memory,
     get_customer_memory_context,
     save_customer_memory,
+    export_customer_memory,
+    grant_customer_memory_consent,
+    purge_customer_memory,
+    withdraw_customer_memory_consent,
+    cleanup_expired_customer_memory,
 )
 
 
@@ -152,4 +157,96 @@ async def test_memory_isolated_by_tenant_customer_and_expiry():
                 await session.commit()
         async with SessionFactory() as session:
             await session.execute(delete(Tenant).where(Tenant.id.in_([tenant_a, tenant_b])))
+            await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_memory_consent_withdrawal_export_regrant_and_purge():
+    tenant_id = f"memory-privacy-{uuid4()}"
+    actor = uuid4()
+    async with SessionFactory() as session:
+        session.add(Tenant(id=tenant_id, display_name="Privacy Tenant"))
+        await session.commit()
+    try:
+        await save_customer_memory(
+            tenant_id=tenant_id, customer_id="cus_privacy", memory_key="preferred_language",
+            category="communication_preference", value="English", consented_by=actor,
+            consent_note="Explicit opt-in", expires_in_days=30,
+        )
+        exported = await export_customer_memory(tenant_id, "cus_privacy", "test")
+        assert len(exported) == 1 and exported[0]["value"] == "English"
+
+        deleted = await withdraw_customer_memory_consent(
+            tenant_id=tenant_id, customer_id="cus_privacy", actor_type="test",
+        )
+        assert deleted == 1
+        assert await get_customer_memory_context(tenant_id, "cus_privacy") == []
+        from app.tools.customer_memory import ConsentWithdrawnError
+        with pytest.raises(ConsentWithdrawnError):
+            await save_customer_memory(
+                tenant_id=tenant_id, customer_id="cus_privacy", memory_key="preferred_language",
+                category="communication_preference", value="Hindi", consented_by=actor,
+                consent_note="Must be blocked", expires_in_days=30,
+            )
+
+        await grant_customer_memory_consent(
+            tenant_id=tenant_id, customer_id="cus_privacy", consented_by=actor,
+            consent_note="Customer opted in again", actor_type="test",
+        )
+        await save_customer_memory(
+            tenant_id=tenant_id, customer_id="cus_privacy", memory_key="preferred_language",
+            category="communication_preference", value="Hindi", consented_by=actor,
+            consent_note="Explicit renewed opt-in", expires_in_days=30,
+        )
+        assert await purge_customer_memory(tenant_id=tenant_id, customer_id="cus_privacy", actor_type="test") == 1
+        assert await get_customer_memory_context(tenant_id, "cus_privacy") == []
+    finally:
+        async with SessionFactory() as session:
+            await set_tenant_context(session, tenant_id)
+            await session.execute(delete(CustomerMemory).where(CustomerMemory.tenant_id == tenant_id))
+            await session.execute(delete(CustomerMemoryConsent).where(CustomerMemoryConsent.tenant_id == tenant_id))
+            await session.execute(delete(AuditEvent).where(AuditEvent.tenant_id == tenant_id))
+            await session.commit()
+        async with SessionFactory() as session:
+            await session.execute(delete(Tenant).where(Tenant.id == tenant_id))
+            await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_expiry_cleanup_physically_deletes_rows():
+    tenant_id = f"memory-expiry-{uuid4()}"
+    actor = uuid4()
+    async with SessionFactory() as session:
+        session.add(Tenant(id=tenant_id, display_name="Expiry Tenant"))
+        await session.commit()
+    try:
+        await save_customer_memory(
+            tenant_id=tenant_id, customer_id="cus_expiry", memory_key="preferred_language",
+            category="communication_preference", value="English", consented_by=actor,
+            consent_note="Explicit opt-in", expires_in_days=1,
+        )
+        async with SessionFactory() as session:
+            await set_tenant_context(session, tenant_id)
+            await session.execute(update(CustomerMemory).where(
+                CustomerMemory.tenant_id == tenant_id,
+                CustomerMemory.customer_id == "cus_expiry",
+            ).values(expires_at=datetime.now(timezone.utc) - timedelta(days=1)))
+            await session.commit()
+        assert await cleanup_expired_customer_memory(batch_size=10) >= 1
+        async with SessionFactory() as session:
+            await set_tenant_context(session, tenant_id)
+            remaining = await session.scalar(select(CustomerMemory.id).where(
+                CustomerMemory.tenant_id == tenant_id,
+                CustomerMemory.customer_id == "cus_expiry",
+            ))
+            assert remaining is None
+    finally:
+        async with SessionFactory() as session:
+            await set_tenant_context(session, tenant_id)
+            await session.execute(delete(CustomerMemory).where(CustomerMemory.tenant_id == tenant_id))
+            await session.execute(delete(CustomerMemoryConsent).where(CustomerMemoryConsent.tenant_id == tenant_id))
+            await session.execute(delete(AuditEvent).where(AuditEvent.tenant_id == tenant_id))
+            await session.commit()
+        async with SessionFactory() as session:
+            await session.execute(delete(Tenant).where(Tenant.id == tenant_id))
             await session.commit()

@@ -43,13 +43,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute("ALTER TABLE customer_memory_consents NO FORCE ROW LEVEL SECURITY")
-    op.execute("ALTER TABLE customer_memory_consents DISABLE ROW LEVEL SECURITY")
-    op.execute("DROP POLICY IF EXISTS tenant_isolation ON customer_memory_consents")
-    op.drop_index("ix_customer_memory_consent_tenant_customer", table_name="customer_memory_consents")
-    op.drop_table("customer_memory_consents")
-    op.drop_column("customer_memories", "encryption_key_id")
-    op.drop_column("customer_memories", "encryption_nonce")
-    op.drop_column("customer_memories", "encrypted_data_key")
-    op.drop_column("customer_memories", "encrypted_value")
-    op.alter_column("customer_memories", "value", existing_type=sa.String(length=500), nullable=False)
+    raise RuntimeError("Migration 0009 is intentionally irreversible after encrypted memory is stored; restore from a verified backup instead.")

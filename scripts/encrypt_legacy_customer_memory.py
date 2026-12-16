@@ -6,10 +6,13 @@ from sqlalchemy import select
 
 from app.db.models import AuditEvent, CustomerMemory, Tenant
 from app.db.session import SessionFactory, set_tenant_context
+from app.core.config import settings
 from app.tools.memory_crypto import encrypt_memory_value
 
 
 async def main() -> None:
+    if not settings.memory_kms_key_id:
+        raise RuntimeError("MEMORY_KMS_KEY_ID must be configured before legacy plaintext migration")
     total = 0
     async with SessionFactory() as session:
         tenant_ids = (await session.scalars(select(Tenant.id))).all()

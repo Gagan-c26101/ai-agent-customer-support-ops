@@ -1,5 +1,6 @@
 """Rewrap existing customer-memory data keys with the currently configured AWS KMS key."""
 import asyncio
+import base64
 import boto3
 
 from app.core.config import settings
@@ -29,14 +30,14 @@ async def main() -> None:
                     continue
                 context = {"tenant_id": tenant_id, "customer_id": row.customer_id, "memory_key": row.memory_key}
                 result = client.re_encrypt(
-                    CiphertextBlob=__import__("base64").urlsafe_b64decode(row.encrypted_data_key),
+                    CiphertextBlob=base64.urlsafe_b64decode(row.encrypted_data_key),
                     SourceKeyId=row.encryption_key_id,
                     DestinationKeyId=settings.memory_kms_key_id,
                     SourceEncryptionContext=context,
                     DestinationEncryptionContext=context,
                 )
-                row.encrypted_data_key = __import__("base64").urlsafe_b64encode(result["CiphertextBlob"]).decode("ascii")
-                row.encryption_key_id = result.get("SourceKeyId", destination_arn)
+                row.encrypted_data_key = base64.urlsafe_b64encode(result["CiphertextBlob"]).decode("ascii")
+                row.encryption_key_id = result.get("KeyId", destination_arn)
                 changed += 1
             if changed:
                 session.add(AuditEvent(

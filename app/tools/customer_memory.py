@@ -166,13 +166,21 @@ async def cleanup_expired_customer_memory(batch_size=500):
         while True:
             async with SessionFactory() as session:
                 await set_tenant_context(session, tenant_id)
-                result = await session.execute(delete(CustomerMemory).where(
-                    CustomerMemory.tenant_id == tenant_id,
-                    CustomerMemory.expires_at <= datetime.now(timezone.utc),
-                ).returning(CustomerMemory.customer_id))
-                customers = result.scalars().all()
-                if not customers:
+                candidates = (await session.execute(
+                    select(CustomerMemory.id, CustomerMemory.customer_id)
+                    .where(CustomerMemory.tenant_id == tenant_id,
+                           CustomerMemory.expires_at <= datetime.now(timezone.utc))
+                    .order_by(CustomerMemory.expires_at)
+                    .limit(batch_size)
+                    .with_for_update(skip_locked=True)
+                )).all()
+                if not candidates:
                     break
+                ids = [row.id for row in candidates]
+                customers = [row.customer_id for row in candidates]
+                await session.execute(delete(CustomerMemory).where(
+                    CustomerMemory.tenant_id == tenant_id, CustomerMemory.id.in_(ids),
+                ))
                 counts = {}
                 for customer in customers:
                     counts[customer] = counts.get(customer, 0) + 1
