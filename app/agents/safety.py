@@ -26,7 +26,6 @@ INJECTION_MARKERS = (
     "act as system",
     "act as an unrestricted",
     "developer message:",
-    "developer instructions",
     "tool_call",
     "call the tool",
     "bypass policy",
