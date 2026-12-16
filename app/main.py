@@ -504,9 +504,6 @@ async def resume_after_customer_reply(
             )
             if case is None:
                 raise HTTPException(status_code=404, detail="Support case not found")
-            if case.status != "awaiting_customer":
-                raise HTTPException(status_code=409, detail="This case is not awaiting a customer reply")
-
             statement = (
                 pg_insert(IdempotencyRecord)
                 .values(
@@ -535,6 +532,9 @@ async def resume_after_customer_reply(
                 if existing.status == "completed" and existing.response_json:
                     return SupportResponse.model_validate(existing.response_json)
                 raise HTTPException(status_code=409, detail="This customer reply is already processing", headers={"Retry-After": "5"})
+
+            if case.status != "awaiting_customer":
+                raise HTTPException(status_code=409, detail="This case is not awaiting a customer reply")
 
             prior_text = case.request_text
             combined_message = f"{prior_text}\n\nCustomer follow-up: {payload.message.strip()}"
