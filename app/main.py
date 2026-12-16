@@ -359,16 +359,17 @@ async def review_support_case(
             case.review_note = payload.note
             case.reviewed_by = str(auth.key_id)
             case.reviewed_at = datetime.now(timezone.utc)
-            original_request = await session.scalar(
+            case_requests = (await session.scalars(
                 select(IdempotencyRecord)
                 .where(
                     IdempotencyRecord.tenant_id == auth.tenant_id,
                     IdempotencyRecord.case_id == case_id,
                 )
                 .with_for_update()
-            )
-            if original_request is not None:
-                original_request.response_json = response.model_dump(mode="json")
+            )).all()
+            for case_request in case_requests:
+                if case_request.status == "completed":
+                    case_request.response_json = response.model_dump(mode="json")
             session.add(AuditEvent(
                 tenant_id=auth.tenant_id,
                 actor_type=f"api_key:{auth.key_id}",
