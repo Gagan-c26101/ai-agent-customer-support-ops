@@ -34,7 +34,7 @@ async def create_tenant_key(tenant_id: str, display_name: str) -> str:
             key_hash=digest,
             scopes=[
                 "support:investigate", "support:review",
-                "support:memory:read", "support:memory:write", "support:memory:delete",
+                "support:memory:read", "support:memory:write", "support:memory:delete", "admin:keys:manage",
             ],
         ))
         await session.commit()
