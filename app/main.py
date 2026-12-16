@@ -8,14 +8,14 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Path, Request
 from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.types import Command
-from sqlalchemy import select
+from sqlalchemy import desc, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 import structlog
 
 from app.agents.graph import build_graph
 from app.api.admin_keys import router as admin_keys_router
 from app.api.schemas import (
-    CustomerMemoryItem, CustomerMemoryWrite, HumanReviewRequest, SupportRequest, SupportResponse,
+    CustomerMemoryItem, CustomerMemoryWrite, CustomerReplyRequest, HumanReviewRequest, ReviewQueueItem, SupportRequest, SupportResponse,
 )
 from app.core.config import settings
 from app.core.logging import configure_logging
@@ -388,3 +388,148 @@ async def review_support_case(
     except Exception:
         logger.exception("support_case_review_failed", tenant_id=auth.tenant_id, case_id=str(case_id))
         raise HTTPException(status_code=500, detail="Unable to resume the support case. Contact an administrator.")
+
+
+@app.get("/api/v1/support/reviews", response_model=list[ReviewQueueItem], tags=["human review"])
+async def list_review_queue(
+    status_filter: str = "awaiting_human_review",
+    limit: int = 50,
+    offset: int = 0,
+    auth: AuthContext = Depends(require_scope("support:review")),
+):
+    """Return a paginated review queue scoped to the authenticated tenant."""
+    allowed_statuses = {"awaiting_human_review", "awaiting_customer", "all"}
+    if status_filter not in allowed_statuses:
+        raise HTTPException(status_code=422, detail="Unsupported review queue status")
+    if not 1 <= limit <= 100 or offset < 0:
+        raise HTTPException(status_code=422, detail="Invalid pagination parameters")
+    async with SessionFactory() as session:
+        await set_tenant_context(session, auth.tenant_id)
+        query = select(SupportCase).where(SupportCase.tenant_id == auth.tenant_id)
+        if status_filter != "all":
+            query = query.where(SupportCase.status == status_filter)
+        else:
+            query = query.where(SupportCase.status.in_(["awaiting_human_review", "awaiting_customer"]))
+        cases = (await session.scalars(
+            query.order_by(desc(SupportCase.created_at)).limit(limit).offset(offset)
+        )).all()
+        return [
+            ReviewQueueItem(
+                case_id=case.id,
+                customer_id=case.customer_id,
+                issue_type=case.issue_type,
+                status=case.status,
+                priority="review",
+                review_reason=case.review_reason,
+                request_text=case.request_text,
+                created_at=case.created_at,
+            )
+            for case in cases
+        ]
+
+
+@app.post(
+    "/api/v1/support/cases/{case_id}/customer-reply",
+    response_model=SupportResponse,
+    tags=["human review"],
+)
+async def resume_after_customer_reply(
+    case_id: UUID,
+    payload: CustomerReplyRequest,
+    request: Request,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=120),
+    auth: AuthContext = Depends(require_scope("support:customer:reply")),
+):
+    """Append a customer reply and resume the case's existing LangGraph thread."""
+    reply_key = f"reply:{idempotency_key}"
+    request_hash = hashlib.sha256(payload.message.strip().encode("utf-8")).hexdigest()
+    thread_id = f"{auth.tenant_id}:{case_id}"
+    try:
+        async with SessionFactory() as session:
+            await set_tenant_context(session, auth.tenant_id)
+            case = await session.scalar(
+                select(SupportCase)
+                .where(SupportCase.id == case_id, SupportCase.tenant_id == auth.tenant_id)
+                .with_for_update()
+            )
+            if case is None:
+                raise HTTPException(status_code=404, detail="Support case not found")
+            if case.status != "awaiting_customer":
+                raise HTTPException(status_code=409, detail="This case is not awaiting a customer reply")
+
+            statement = (
+                pg_insert(IdempotencyRecord)
+                .values(
+                    tenant_id=auth.tenant_id,
+                    idempotency_key=reply_key,
+                    request_hash=request_hash,
+                    case_id=case_id,
+                    status="in_progress",
+                    lease_expires_at=datetime.now(timezone.utc) + timedelta(seconds=IDEMPOTENCY_LEASE_SECONDS),
+                )
+                .on_conflict_do_nothing(index_elements=["tenant_id", "idempotency_key"])
+                .returning(IdempotencyRecord.id)
+            )
+            inserted = (await session.execute(statement)).scalar_one_or_none()
+            if inserted is None:
+                existing = await session.scalar(
+                    select(IdempotencyRecord)
+                    .where(
+                        IdempotencyRecord.tenant_id == auth.tenant_id,
+                        IdempotencyRecord.idempotency_key == reply_key,
+                    )
+                    .with_for_update()
+                )
+                if existing is None or existing.case_id != case_id or existing.request_hash != request_hash:
+                    raise HTTPException(status_code=409, detail="Idempotency key was already used for a different reply")
+                if existing.status == "completed" and existing.response_json:
+                    return SupportResponse.model_validate(existing.response_json)
+                raise HTTPException(status_code=409, detail="This customer reply is already processing", headers={"Retry-After": "5"})
+
+            prior_text = case.request_text
+            combined_message = f"{prior_text}\n\nCustomer follow-up: {payload.message.strip()}"
+            result = await request.app.state.support_graph.ainvoke(
+                {
+                    "tenant_id": auth.tenant_id,
+                    "customer_id": case.customer_id,
+                    "message": combined_message,
+                    "channel": case.channel,
+                    "review_decision": None,
+                    "review_note": None,
+                    "reviewer_id": None,
+                    "needs_human_review": False,
+                    "status": None,
+                },
+                config={"configurable": {"thread_id": thread_id}},
+            )
+            pending = bool(result.get("__interrupt__"))
+            response = response_from_state(case_id, thread_id, result, pending=pending)
+            case.request_text = combined_message
+            case.status = response.status
+            case.response_text = response.response
+            case.review_reason = response.review_reason
+            record = await session.scalar(
+                select(IdempotencyRecord)
+                .where(IdempotencyRecord.id == inserted)
+                .with_for_update()
+            )
+            record.status = "completed"
+            record.response_json = response.model_dump(mode="json")
+            record.lease_expires_at = datetime.now(timezone.utc)
+            session.add(AuditEvent(
+                tenant_id=auth.tenant_id,
+                actor_type=f"api_key:{auth.key_id}",
+                event_type="support.case.customer_replied",
+                resource_id=str(case_id),
+                event_metadata={
+                    "resulting_status": response.status,
+                    "request_id": request.state.request_id,
+                },
+            ))
+            await session.commit()
+            return response
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("support_customer_reply_resume_failed", tenant_id=auth.tenant_id, case_id=str(case_id))
+        raise HTTPException(status_code=500, detail="Unable to resume the support case. Retry with the same Idempotency-Key.")
