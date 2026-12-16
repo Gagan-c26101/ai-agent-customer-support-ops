@@ -73,6 +73,7 @@ class SupportCase(Base):
     diagnosis: Mapped[str | None] = mapped_column(Text)
     response_text: Mapped[str | None] = mapped_column(Text)
     investigation: Mapped[dict | None] = mapped_column(JSONB)
+    assigned_reviewer: Mapped[str | None] = mapped_column(String(64))
     review_reason: Mapped[str | None] = mapped_column(Text)
     review_decision: Mapped[str | None] = mapped_column(String(32))
     review_note: Mapped[str | None] = mapped_column(Text)
