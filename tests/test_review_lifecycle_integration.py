@@ -247,3 +247,67 @@ async def test_customer_reply_rejects_case_from_another_tenant():
     finally:
         await cleanup_tenant(owner_tenant)
         await cleanup_tenant(other_tenant)
+
+
+
+@pytest.mark.asyncio
+async def test_assignment_rejects_cross_tenant_case_and_reviewer_key():
+    owner_tenant = f"assignment-owner-{uuid4()}"
+    other_tenant = f"assignment-other-{uuid4()}"
+    case_id = uuid4()
+    foreign_reviewer_id = uuid4()
+    await create_tenant(owner_tenant)
+    await create_tenant(other_tenant)
+
+    try:
+        async with SessionFactory() as session:
+            await set_tenant_context(session, owner_tenant)
+            session.add(SupportCase(
+                id=case_id,
+                tenant_id=owner_tenant,
+                customer_id="customer_assignment",
+                channel="email",
+                status="awaiting_human_review",
+                request_text="Please review this support case.",
+            ))
+            await session.commit()
+
+        async with SessionFactory() as session:
+            await set_tenant_context(session, other_tenant)
+            session.add(TenantAPIKey(
+                id=foreign_reviewer_id,
+                tenant_id=other_tenant,
+                key_prefix=f"fr{uuid4().hex[:10]}",
+                key_hash="b" * 64,
+                scopes=["support:review"],
+            ))
+            await session.commit()
+
+        owner_auth = AuthContext(
+            tenant_id=owner_tenant,
+            key_id=uuid4(),
+            scopes=frozenset({"support:review"}),
+        )
+        with pytest.raises(HTTPException) as foreign_reviewer_error:
+            await assign_support_case(
+                case_id,
+                ReviewerAssignmentRequest(reviewer_key_id=foreign_reviewer_id),
+                owner_auth,
+            )
+        assert foreign_reviewer_error.value.status_code == 422
+
+        foreign_auth = AuthContext(
+            tenant_id=other_tenant,
+            key_id=uuid4(),
+            scopes=frozenset({"support:review"}),
+        )
+        with pytest.raises(HTTPException) as foreign_case_error:
+            await assign_support_case(
+                case_id,
+                ReviewerAssignmentRequest(reviewer_key_id=None),
+                foreign_auth,
+            )
+        assert foreign_case_error.value.status_code == 404
+    finally:
+        await cleanup_tenant(owner_tenant)
+        await cleanup_tenant(other_tenant)
