@@ -1,4 +1,5 @@
 import os
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -374,5 +375,71 @@ async def test_only_assigned_reviewer_can_decide_case():
             assert case.status == "awaiting_human_review"
             assert case.review_decision is None
             assert case.reviewed_by is None
+    finally:
+        await cleanup_tenant(tenant_id)
+
+
+
+@pytest.mark.parametrize("key_state", ["inactive", "revoked", "expired", "missing_scope"])
+@pytest.mark.asyncio
+async def test_assignment_rejects_unusable_reviewer_keys(key_state):
+    tenant_id = f"assignment-invalid-{uuid4()}"
+    case_id = uuid4()
+    reviewer_id = uuid4()
+    await create_tenant(tenant_id)
+
+    reviewer_values = {
+        "id": reviewer_id,
+        "tenant_id": tenant_id,
+        "key_prefix": f"iv{uuid4().hex[:10]}",
+        "key_hash": "c" * 64,
+        "scopes": ["support:review"],
+        "is_active": True,
+        "revoked_at": None,
+        "expires_at": None,
+    }
+    if key_state == "inactive":
+        reviewer_values["is_active"] = False
+    elif key_state == "revoked":
+        reviewer_values["revoked_at"] = datetime.now(timezone.utc)
+    elif key_state == "expired":
+        reviewer_values["expires_at"] = datetime.now(timezone.utc) - timedelta(minutes=1)
+    elif key_state == "missing_scope":
+        reviewer_values["scopes"] = ["support:investigate"]
+
+    try:
+        async with SessionFactory() as session:
+            await set_tenant_context(session, tenant_id)
+            session.add_all([
+                TenantAPIKey(**reviewer_values),
+                SupportCase(
+                    id=case_id,
+                    tenant_id=tenant_id,
+                    customer_id="customer_invalid_reviewer",
+                    channel="email",
+                    status="awaiting_human_review",
+                    request_text="Please review this support case.",
+                ),
+            ])
+            await session.commit()
+
+        auth = AuthContext(
+            tenant_id=tenant_id,
+            key_id=uuid4(),
+            scopes=frozenset({"support:review"}),
+        )
+        with pytest.raises(HTTPException) as error:
+            await assign_support_case(
+                case_id,
+                ReviewerAssignmentRequest(reviewer_key_id=reviewer_id),
+                auth,
+            )
+        assert error.value.status_code == 422
+
+        async with SessionFactory() as session:
+            await set_tenant_context(session, tenant_id)
+            case = await session.get(SupportCase, case_id)
+            assert case is not None
+            assert case.assigned_reviewer is None
     finally:
         await cleanup_tenant(tenant_id)
