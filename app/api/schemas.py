@@ -122,3 +122,30 @@ class CustomerMemoryItem(BaseModel):
     category: str
     value: str
     expires_at: datetime
+
+
+class CustomerMemoryConsentRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    consent_confirmed: bool
+    consent_note: str = Field(default="", max_length=200)
+
+    @field_validator("consent_confirmed")
+    @classmethod
+    def require_explicit_consent(cls, value: bool) -> bool:
+        if value is not True:
+            raise ValueError("Explicit customer consent is required")
+        return value
+
+    @field_validator("consent_note")
+    @classmethod
+    def reject_sensitive_consent_note(cls, value: str) -> str:
+        import re
+        if re.search(r"[^\s@]+@[^\s@]+\.[^\s@]+", value) or len(re.sub(r"\D", "", value)) >= 8:
+            raise ValueError("Personal identifiers and contact details cannot be stored in the consent note")
+        return value.strip()
+
+
+class CustomerMemoryExport(BaseModel):
+    customer_id: str
+    exported_at: datetime
+    items: list[CustomerMemoryItem]

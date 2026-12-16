@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-2.5-flash"
     llm_timeout_seconds: float = Field(default=12.0, gt=0, le=60)
     llm_max_attempts: int = Field(default=2, ge=1, le=3)
+    aws_region: str = "ap-south-1"
+    memory_kms_key_id: str = Field(default="", repr=False)
+    memory_local_encryption_key: str = Field(default="", repr=False)
 
     model_config = SettingsConfigDict(
         env_file=".env",

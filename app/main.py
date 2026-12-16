@@ -15,14 +15,14 @@ import structlog
 from app.agents.graph import build_graph
 from app.api.admin_keys import router as admin_keys_router
 from app.api.schemas import (
-    CustomerMemoryItem, CustomerMemoryWrite, CustomerReplyRequest, HumanReviewRequest, ReviewerAssignmentRequest, ReviewQueueItem, SupportRequest, SupportResponse,
+    CustomerMemoryConsentRequest, CustomerMemoryExport, CustomerMemoryItem, CustomerMemoryWrite, CustomerReplyRequest, HumanReviewRequest, ReviewerAssignmentRequest, ReviewQueueItem, SupportRequest, SupportResponse,
 )
 from app.core.config import settings
 from app.core.logging import configure_logging
 from app.core.security import AuthContext, require_scope
 from app.db.models import AuditEvent, IdempotencyRecord, SupportCase, TenantAPIKey
 from app.tools.customer_memory import (
-    delete_customer_memory, get_customer_memory_context, save_customer_memory,
+    ConsentWithdrawnError, delete_customer_memory, export_customer_memory, get_customer_memory_context, grant_customer_memory_consent, purge_customer_memory, save_customer_memory, withdraw_customer_memory_consent,
 )
 from app.db.session import SessionFactory, engine, set_tenant_context
 
@@ -111,6 +111,11 @@ async def write_customer_memory(
             expires_in_days=payload.expires_in_days,
         )
         return CustomerMemoryItem(**result)
+    except ConsentWithdrawnError as exc:
+        raise HTTPException(status_code=409, detail="Customer memory consent has been withdrawn") from exc
+    except RuntimeError as exc:
+        logger.warning("customer_memory_encryption_unavailable", tenant_id=auth.tenant_id, error=str(exc))
+        raise HTTPException(status_code=503, detail="Customer memory encryption is not configured") from exc
     except Exception:
         logger.exception("customer_memory_write_failed", tenant_id=auth.tenant_id)
         raise HTTPException(status_code=500, detail="Unable to save customer memory")
@@ -153,6 +158,38 @@ async def remove_customer_memory(
     if not deleted:
         raise HTTPException(status_code=404, detail="Customer memory not found")
     return {"deleted": True}
+
+
+@app.get("/api/v1/customers/{customer_id}/memory/export", response_model=CustomerMemoryExport, tags=["customer memory"])
+async def export_customer_memory_route(customer_id: str = Path(pattern=r"^[A-Za-z0-9_-]{3,64}$"),
+    auth: AuthContext = Depends(require_scope("support:memory:export"))):
+    items = await export_customer_memory(auth.tenant_id, customer_id, f"api_key:{auth.key_id}")
+    return CustomerMemoryExport(customer_id=customer_id, exported_at=datetime.now(timezone.utc), items=items)
+
+
+@app.post("/api/v1/customers/{customer_id}/memory/consent", tags=["customer memory"])
+async def grant_customer_memory_consent_route(payload: CustomerMemoryConsentRequest,
+    customer_id: str = Path(pattern=r"^[A-Za-z0-9_-]{3,64}$"),
+    auth: AuthContext = Depends(require_scope("support:memory:consent"))):
+    await grant_customer_memory_consent(tenant_id=auth.tenant_id, customer_id=customer_id,
+        consented_by=auth.key_id, consent_note=payload.consent_note, actor_type=f"api_key:{auth.key_id}")
+    return {"customer_id": customer_id, "consent": "active"}
+
+
+@app.post("/api/v1/customers/{customer_id}/memory/consent/withdraw", tags=["customer memory"])
+async def withdraw_customer_memory_consent_route(customer_id: str = Path(pattern=r"^[A-Za-z0-9_-]{3,64}$"),
+    auth: AuthContext = Depends(require_scope("support:memory:consent"))):
+    count = await withdraw_customer_memory_consent(tenant_id=auth.tenant_id, customer_id=customer_id,
+        actor_type=f"api_key:{auth.key_id}")
+    return {"customer_id": customer_id, "consent": "withdrawn", "deleted_memories": count}
+
+
+@app.delete("/api/v1/customers/{customer_id}/memory", tags=["customer memory"])
+async def purge_customer_memory_route(customer_id: str = Path(pattern=r"^[A-Za-z0-9_-]{3,64}$"),
+    auth: AuthContext = Depends(require_scope("support:memory:purge"))):
+    count = await purge_customer_memory(tenant_id=auth.tenant_id, customer_id=customer_id,
+        actor_type=f"api_key:{auth.key_id}")
+    return {"customer_id": customer_id, "purged": True, "deleted_memories": count}
 
 
 async def reserve_idempotency(
