@@ -2,12 +2,12 @@
 import re
 
 _REDACTIONS = (
-    (re.compile(r"(?i)\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b"), "[REDACTED_EMAIL]"),
-    (re.compile(r"(?<![A-Za-z0-9])(?:\\+?91[-.\\s]?)?[6-9]\\d{9}(?!\\d)"), "[REDACTED_PHONE]"),
-    (re.compile(r"(?<!\\d)(?:\\d[ -]?){12,18}\\d(?!\\d)"), "[REDACTED_CARD_OR_ID]"),
-    (re.compile(r"(?<!\\d)\\d{12}(?!\\d)"), "[REDACTED_GOVERNMENT_ID]"),
-    (re.compile(r"(?i)\\b(?:Bearer\\s+)[A-Za-z0-9._~+/=-]{12,}"), "Bearer [REDACTED_TOKEN]"),
-    (re.compile(r"(?i)\\b(?:sk|api)[-_][A-Za-z0-9_-]{12,}\\b"), "[REDACTED_SECRET]"),
+    (re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b"), "[REDACTED_EMAIL]"),
+    (re.compile(r"(?<![A-Za-z0-9])(?:\+?91[-.\s]?)?[6-9]\d{9}(?!\d)"), "[REDACTED_PHONE]"),
+    (re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)"), "[REDACTED_CARD_OR_ID]"),
+    (re.compile(r"(?<!\d)\d{12}(?!\d)"), "[REDACTED_GOVERNMENT_ID]"),
+    (re.compile(r"(?i)\b(?:Bearer\s+)[A-Za-z0-9._~+/=-]{12,}"), "Bearer [REDACTED_TOKEN]"),
+    (re.compile(r"(?i)\b(?:sk|api)[-_][A-Za-z0-9_-]{12,}\b"), "[REDACTED_SECRET]"),
 )
 
 # Deliberately conservative lexical signals, not a semantic prompt-injection detector.
