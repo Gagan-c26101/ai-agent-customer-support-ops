@@ -25,6 +25,9 @@ ALLOWED_SCOPES = frozenset({
     "support:memory:read",
     "support:memory:write",
     "support:memory:delete",
+    "support:memory:export",
+    "support:memory:consent",
+    "support:memory:purge",
     "admin:keys:manage",
 })
 
