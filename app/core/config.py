@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     aws_region: str = "ap-south-1"
     memory_kms_key_id: str = Field(default="", repr=False)
     memory_local_encryption_key: str = Field(default="", repr=False)
+    checkpoint_encryption_keys: str = Field(default="", repr=False)
+    checkpoint_encryption_active_key_id: str = "v1"
 
     model_config = SettingsConfigDict(
         env_file=".env",
