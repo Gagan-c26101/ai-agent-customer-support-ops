@@ -26,7 +26,6 @@ def test_structured_assessment_rejects_unexpected_model_fields():
 
 @pytest.mark.asyncio
 async def test_external_model_receives_redacted_pii_and_output_is_sanitized(monkeypatch):
-    import asyncio
     from app.agents import assessment
 
     class FakeModel:
