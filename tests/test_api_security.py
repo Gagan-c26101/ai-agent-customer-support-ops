@@ -91,12 +91,7 @@ async def test_scope_dependency_rejects_missing_permission():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "reason",
-    ["revoked_key", "inactive_key", "inactive_tenant"],
-)
-async def test_tenant_key_rejects_disabled_or_revoked_credentials(monkeypatch, reason):
-    # The database query filters all three states before returning a key record.
+async def test_tenant_key_rejects_credentials_not_returned_by_active_key_query(monkeypatch):
     monkeypatch.setattr(security, "SessionFactory", lambda: FakeSession(None))
     with pytest.raises(HTTPException) as error:
         await security.require_tenant_context("ak_abc123.secret")
