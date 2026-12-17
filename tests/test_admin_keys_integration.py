@@ -94,3 +94,46 @@ async def test_admin_key_listing_and_revocation_are_tenant_scoped():
     finally:
         await _cleanup_tenant(owner_tenant)
         await _cleanup_tenant(foreign_tenant)
+
+@pytest.mark.asyncio
+async def test_admin_key_cannot_revoke_or_rotate_itself():
+    tenant_id = f"admin-key-self-{uuid4()}"
+    key_id = uuid4()
+    await _create_tenant(tenant_id)
+    auth = AuthContext(
+        tenant_id=tenant_id,
+        key_id=key_id,
+        scopes=frozenset({"admin:keys:manage"}),
+    )
+    try:
+        async with SessionFactory() as session:
+            await set_tenant_context(session, tenant_id)
+            session.add(TenantAPIKey(
+                id=key_id,
+                tenant_id=tenant_id,
+                key_prefix=f"self{uuid4().hex[:8]}",
+                key_hash="f" * 64,
+                scopes=["admin:keys:manage"],
+            ))
+            await session.commit()
+
+        with pytest.raises(HTTPException) as revoke_error:
+            await revoke_api_key(key_id, auth)
+        assert revoke_error.value.status_code == 409
+
+        with pytest.raises(HTTPException) as rotate_error:
+            await rotate_api_key(key_id, auth)
+        assert rotate_error.value.status_code == 409
+
+        async with SessionFactory() as session:
+            await set_tenant_context(session, tenant_id)
+            key = await session.scalar(select(TenantAPIKey).where(TenantAPIKey.id == key_id))
+            assert key is not None
+            assert key.is_active is True
+            assert key.revoked_at is None
+            events = (await session.scalars(
+                select(AuditEvent).where(AuditEvent.tenant_id == tenant_id)
+            )).all()
+            assert not [event for event in events if event.event_type in {"api_key.revoked", "api_key.rotated"}]
+    finally:
+        await _cleanup_tenant(tenant_id)
