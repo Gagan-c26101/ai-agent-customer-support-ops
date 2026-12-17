@@ -79,6 +79,11 @@ async def test_admin_key_listing_and_revocation_are_tenant_scoped():
         with pytest.raises(HTTPException) as error:
             await revoke_api_key(foreign_key_id, owner_auth)
         assert error.value.status_code == 404
+        with pytest.raises(HTTPException) as rotate_error:
+            await __import__("app.api.admin_keys", fromlist=["rotate_api_key"]).rotate_api_key(
+                foreign_key_id, owner_auth
+            )
+        assert rotate_error.value.status_code == 404
 
         async with SessionFactory() as session:
             await set_tenant_context(session, foreign_tenant)
