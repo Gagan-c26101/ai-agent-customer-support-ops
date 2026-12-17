@@ -97,3 +97,46 @@ async def test_tenant_key_rejects_credentials_not_returned_by_active_key_query(m
         await security.require_tenant_context("ak_abc123.secret")
     assert error.value.status_code == 401
     assert error.value.detail == "Invalid or missing API key"
+
+
+@pytest.mark.asyncio
+async def test_scope_dependency_accepts_wildcard_permission():
+    dependency = security.require_scope("support:investigate")
+    auth = security.AuthContext(tenant_id="tenant-a", key_id=uuid4(), scopes=frozenset({"*"}))
+    assert await dependency(auth) is auth
+
+
+@pytest.mark.parametrize(
+    "provided_key",
+    [
+        "ak_.secret",
+        "ak_12345678901234567.secret",
+        "ak_abc123.",
+        "ak_abc123.secret.extra",
+        "",
+    ],
+)
+@pytest.mark.asyncio
+async def test_tenant_key_rejects_malformed_key_shapes(provided_key):
+    with pytest.raises(HTTPException) as error:
+        await security.require_tenant_context(provided_key)
+    assert error.value.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_authentication_query_requires_active_unrevoked_key_and_active_tenant(monkeypatch):
+    class CapturingSession(FakeSession):
+        async def execute(self, statement):
+            self.statement = statement
+            return FakeResult(None)
+
+    session = CapturingSession(None)
+    monkeypatch.setattr(security, "SessionFactory", lambda: session)
+    with pytest.raises(HTTPException) as error:
+        await security.require_tenant_context("ak_abc123.secret")
+
+    sql = str(session.statement)
+    assert "tenant_api_keys.is_active IS true" in sql
+    assert "tenant_api_keys.revoked_at IS NULL" in sql
+    assert "tenants.is_active IS true" in sql
+    assert error.value.status_code == 401
