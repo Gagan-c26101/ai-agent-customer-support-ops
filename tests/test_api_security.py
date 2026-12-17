@@ -140,3 +140,45 @@ async def test_authentication_query_requires_active_unrevoked_key_and_active_ten
     assert "tenant_api_keys.revoked_at IS NULL" in sql
     assert "tenants.is_active IS true" in sql
     assert error.value.status_code == 401
+
+
+@pytest.mark.parametrize(
+    "required_scope",
+    [
+        "support:investigate",
+        "support:review",
+        "support:customer:reply",
+        "support:memory:read",
+        "support:memory:write",
+        "support:memory:delete",
+        "support:memory:export",
+        "support:memory:consent",
+        "support:memory:purge",
+        "admin:keys:manage",
+    ],
+)
+@pytest.mark.asyncio
+async def test_each_privileged_scope_rejects_an_unrelated_scope(required_scope):
+    dependency = security.require_scope(required_scope)
+    auth = security.AuthContext(
+        tenant_id="tenant-a",
+        key_id=uuid4(),
+        scopes=frozenset({"support:read"}),
+    )
+    with pytest.raises(HTTPException) as error:
+        await dependency(auth)
+    assert error.value.status_code == 403
+    assert error.value.detail == "Insufficient API key scope"
+
+
+@pytest.mark.parametrize(
+    "required_scope",
+    ["support:investigate", "support:review", "support:memory:purge", "admin:keys:manage"],
+)
+@pytest.mark.asyncio
+async def test_scope_dependency_does_not_mutate_granted_scopes(required_scope):
+    granted = frozenset({"support:read", required_scope})
+    auth = security.AuthContext(tenant_id="tenant-a", key_id=uuid4(), scopes=granted)
+    dependency = security.require_scope(required_scope)
+    assert await dependency(auth) is auth
+    assert auth.scopes == granted
