@@ -5,7 +5,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import delete, select
 
-from app.api.admin_keys import list_api_keys, revoke_api_key
+from app.api.admin_keys import list_api_keys, revoke_api_key, rotate_api_key
 from app.core.security import AuthContext
 from app.db.models import AuditEvent, SupportCase, Tenant, TenantAPIKey, IdempotencyRecord
 from app.db.session import SessionFactory, set_tenant_context
@@ -80,9 +80,7 @@ async def test_admin_key_listing_and_revocation_are_tenant_scoped():
             await revoke_api_key(foreign_key_id, owner_auth)
         assert error.value.status_code == 404
         with pytest.raises(HTTPException) as rotate_error:
-            await __import__("app.api.admin_keys", fromlist=["rotate_api_key"]).rotate_api_key(
-                foreign_key_id, owner_auth
-            )
+            await rotate_api_key(foreign_key_id, owner_auth)
         assert rotate_error.value.status_code == 404
 
         async with SessionFactory() as session:
