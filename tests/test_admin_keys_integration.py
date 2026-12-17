@@ -137,3 +137,50 @@ async def test_admin_key_cannot_revoke_or_rotate_itself():
             assert not [event for event in events if event.event_type in {"api_key.revoked", "api_key.rotated"}]
     finally:
         await _cleanup_tenant(tenant_id)
+
+@pytest.mark.asyncio
+async def test_admin_key_create_rotate_and_revoke_are_audited():
+    from app.api.admin_keys import APIKeyCreate, create_api_key
+
+    tenant_id = f"admin-key-audit-{uuid4()}"
+    actor_key_id = uuid4()
+    await _create_tenant(tenant_id)
+    auth = AuthContext(
+        tenant_id=tenant_id,
+        key_id=actor_key_id,
+        scopes=frozenset({"admin:keys:manage", "support:investigate"}),
+    )
+    try:
+        created = await create_api_key(
+            APIKeyCreate(scopes=["support:investigate"], expires_in_days=30),
+            auth,
+        )
+        rotated = await rotate_api_key(created.id, auth)
+        revoked = await revoke_api_key(rotated.id, auth)
+
+        assert created.api_key.startswith("ak_")
+        assert rotated.api_key.startswith("ak_")
+        assert revoked.is_active is False
+        assert revoked.revoked_at is not None
+
+        async with SessionFactory() as session:
+            await set_tenant_context(session, tenant_id)
+            events = (await session.scalars(
+                select(AuditEvent)
+                .where(AuditEvent.tenant_id == tenant_id)
+                .order_by(AuditEvent.created_at, AuditEvent.event_type)
+            )).all()
+            by_type = {event.event_type: event for event in events}
+            assert set(by_type) == {"api_key.created", "api_key.rotated", "api_key.revoked"}
+            for event in events:
+                assert event.actor_type == f"api_key:{actor_key_id}"
+            assert by_type["api_key.created"].resource_id == str(created.id)
+            assert by_type["api_key.created"].event_metadata["scopes"] == ["support:investigate"]
+            assert by_type["api_key.rotated"].resource_id == str(created.id)
+            assert by_type["api_key.rotated"].event_metadata["replacement_key_id"] == str(rotated.id)
+            assert by_type["api_key.revoked"].resource_id == str(rotated.id)
+            assert "key_hash" not in str([event.event_metadata for event in events])
+            assert created.api_key not in str([event.event_metadata for event in events])
+            assert rotated.api_key not in str([event.event_metadata for event in events])
+    finally:
+        await _cleanup_tenant(tenant_id)
