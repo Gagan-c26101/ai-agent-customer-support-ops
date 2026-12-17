@@ -157,14 +157,30 @@ async def test_admin_key_create_rotate_and_revoke_are_audited():
         )
         rotated = await rotate_api_key(created.id, auth)
         revoked = await revoke_api_key(rotated.id, auth)
+        repeated_revoke = await revoke_api_key(rotated.id, auth)
 
         assert created.api_key.startswith("ak_")
         assert rotated.api_key.startswith("ak_")
         assert revoked.is_active is False
         assert revoked.revoked_at is not None
+        assert repeated_revoke.revoked_at == revoked.revoked_at
 
         async with SessionFactory() as session:
             await set_tenant_context(session, tenant_id)
+            original_record = await session.scalar(
+                select(TenantAPIKey).where(TenantAPIKey.id == created.id)
+            )
+            replacement_record = await session.scalar(
+                select(TenantAPIKey).where(TenantAPIKey.id == rotated.id)
+            )
+            assert original_record is not None
+            assert original_record.is_active is False
+            assert original_record.revoked_at is not None
+            assert replacement_record is not None
+            assert replacement_record.is_active is False
+            assert replacement_record.revoked_at is not None
+            assert replacement_record.scopes == ["support:investigate"]
+            assert replacement_record.expires_at == original_record.expires_at
             events = (await session.scalars(
                 select(AuditEvent)
                 .where(AuditEvent.tenant_id == tenant_id)
@@ -172,6 +188,7 @@ async def test_admin_key_create_rotate_and_revoke_are_audited():
             )).all()
             by_type = {event.event_type: event for event in events}
             assert set(by_type) == {"api_key.created", "api_key.rotated", "api_key.revoked"}
+            assert sum(event.event_type == "api_key.revoked" for event in events) == 1
             for event in events:
                 assert event.actor_type == f"api_key:{actor_key_id}"
             assert by_type["api_key.created"].resource_id == str(created.id)
