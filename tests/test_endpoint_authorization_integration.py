@@ -191,6 +191,12 @@ async def test_customer_memory_endpoints_enforce_tenant_isolation():
         assert (await withdraw_customer_memory_consent_route(customer_id, caller_auth))["deleted_memories"] == 0
         assert (await purge_customer_memory_route(customer_id, caller_auth))["deleted_memories"] == 0
 
+        # The caller's tenant must independently grant consent before writing.
+        consent_payload = CustomerMemoryConsentRequest(
+            consent_confirmed=True, consent_note="Customer opted in",
+        )
+        await grant_customer_memory_consent_route(consent_payload, customer_id, caller_auth)
+
         # A caller may create data in its own tenant without changing the owner's record.
         caller_payload = CustomerMemoryWrite(
             memory_key="preferred_language", category="communication_preference",
@@ -202,9 +208,6 @@ async def test_customer_memory_endpoints_enforce_tenant_isolation():
         assert (await read_customer_memory(customer_id, owner_auth))[0].value == "English"
 
         # Consent grant/withdrawal in the caller tenant cannot alter owner consent or data.
-        consent_payload = CustomerMemoryConsentRequest(
-            consent_confirmed=True, consent_note="Customer opted in",
-        )
         await withdraw_customer_memory_consent_route(customer_id, caller_auth)
         await grant_customer_memory_consent_route(consent_payload, customer_id, caller_auth)
         assert (await read_customer_memory(customer_id, owner_auth))[0].value == "English"
