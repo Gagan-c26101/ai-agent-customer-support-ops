@@ -15,7 +15,7 @@ from app.db.models import (
 )
 from app.db.session import SessionFactory, set_tenant_context
 from app.main import (
-    export_customer_memory_route, list_review_queue, purge_customer_memory_route,
+    export_customer_memory_route, grant_customer_memory_consent_route, list_review_queue, purge_customer_memory_route,
     read_customer_memory, remove_customer_memory, review_support_case,
     withdraw_customer_memory_consent_route, write_customer_memory,
 )
