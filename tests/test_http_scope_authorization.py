@@ -12,7 +12,7 @@ from app.main import app
     [
         (
             "POST",
-            "/api/v1/support/cases",
+            "/api/v1/support/investigate",
             "support:investigate",
             {"customer_id": "customer_123", "message": "Please check my payment."},
             {"Idempotency-Key": "missing-scope-case-01"},
