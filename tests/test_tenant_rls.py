@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import delete, select, text
 from sqlalchemy.exc import DBAPIError
 
-from app.db.models import AuditEvent, CustomerMemory, IdempotencyRecord, SupportCase, Tenant
+from app.db.models import AuditEvent, CustomerMemory, CustomerMemoryConsent, IdempotencyRecord, SupportCase, Tenant
 from app.db.session import SessionFactory, set_tenant_context
 
 
@@ -61,6 +61,10 @@ async def test_rls_isolates_all_tenant_owned_tables_and_rejects_cross_tenant_wri
                         value="English", consented_by=memory_actor,
                         consent_note="Test consent", expires_at=now + timedelta(days=1),
                     ),
+                    CustomerMemoryConsent(
+                        tenant_id=tenant_id, customer_id="cus_rls",
+                        consented_by=memory_actor, consent_note="Explicit test opt-in",
+                    ),
                 ])
                 await session.commit()
 
@@ -70,6 +74,9 @@ async def test_rls_isolates_all_tenant_owned_tables_and_rejects_cross_tenant_wri
             assert len((await session.scalars(select(AuditEvent))).all()) == 1
             assert len((await session.scalars(select(IdempotencyRecord))).all()) == 1
             assert len((await session.scalars(select(CustomerMemory))).all()) == 1
+            consents = (await session.scalars(select(CustomerMemoryConsent))).all()
+            assert len(consents) == 1
+            assert consents[0].tenant_id == tenant_a
 
         # A transaction with no tenant identity must see no tenant-owned rows.
         async with SessionFactory() as session:
@@ -77,6 +84,7 @@ async def test_rls_isolates_all_tenant_owned_tables_and_rejects_cross_tenant_wri
             assert (await session.scalars(select(AuditEvent))).all() == []
             assert (await session.scalars(select(IdempotencyRecord))).all() == []
             assert (await session.scalars(select(CustomerMemory))).all() == []
+            assert (await session.scalars(select(CustomerMemoryConsent))).all() == []
 
         # RLS WITH CHECK prevents cross-tenant inserts on every protected table.
         cross_tenant_rows = [
@@ -99,6 +107,10 @@ async def test_rls_isolates_all_tenant_owned_tables_and_rejects_cross_tenant_wri
                 value="must be rejected", consented_by=memory_actor,
                 consent_note="Test", expires_at=now + timedelta(days=1),
             ),
+            CustomerMemoryConsent(
+                tenant_id=tenant_b, customer_id="cus_rls",
+                consented_by=memory_actor, consent_note="Cross-tenant insert must fail",
+            ),
         ]
         for row in cross_tenant_rows:
             async with SessionFactory() as session:
@@ -113,6 +125,7 @@ async def test_rls_isolates_all_tenant_owned_tables_and_rejects_cross_tenant_wri
             async with SessionFactory() as session:
                 await set_tenant_context(session, tenant_id)
                 await session.execute(delete(CustomerMemory).where(CustomerMemory.tenant_id == tenant_id))
+                await session.execute(delete(CustomerMemoryConsent).where(CustomerMemoryConsent.tenant_id == tenant_id))
                 await session.execute(delete(IdempotencyRecord).where(IdempotencyRecord.tenant_id == tenant_id))
                 await session.execute(delete(AuditEvent).where(AuditEvent.tenant_id == tenant_id))
                 await session.execute(delete(SupportCase).where(SupportCase.tenant_id == tenant_id))
