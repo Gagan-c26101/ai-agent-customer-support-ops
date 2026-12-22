@@ -250,3 +250,157 @@ async def test_expiry_cleanup_physically_deletes_rows():
         async with SessionFactory() as session:
             await session.execute(delete(Tenant).where(Tenant.id == tenant_id))
             await session.commit()
+
+
+
+@pytest.mark.asyncio
+async def test_customer_memory_api_operations_cannot_cross_tenant_boundaries():
+    from fastapi import HTTPException
+
+    from app.api.schemas import CustomerMemoryConsentRequest
+    from app.core.security import AuthContext
+    from app.main import (
+        export_customer_memory_route,
+        grant_customer_memory_consent_route,
+        purge_customer_memory_route,
+        read_customer_memory,
+        remove_customer_memory,
+        withdraw_customer_memory_consent_route,
+        write_customer_memory,
+    )
+
+    tenant_a = f"memory-api-a-{uuid4()}"
+    tenant_b = f"memory-api-b-{uuid4()}"
+    customer_id = "cus_shared_customer"
+    actor_a = uuid4()
+    actor_b = uuid4()
+    auth_a = AuthContext(
+        tenant_id=tenant_a,
+        key_id=actor_a,
+        scopes=frozenset({
+            "support:memory:read", "support:memory:write", "support:memory:delete",
+            "support:memory:export", "support:memory:consent", "support:memory:purge",
+        }),
+    )
+    auth_b = AuthContext(
+        tenant_id=tenant_b,
+        key_id=actor_b,
+        scopes=frozenset({
+            "support:memory:read", "support:memory:write", "support:memory:delete",
+            "support:memory:export", "support:memory:consent", "support:memory:purge",
+        }),
+    )
+
+    async with SessionFactory() as session:
+        session.add_all([
+            Tenant(id=tenant_a, display_name="Memory API Tenant A"),
+            Tenant(id=tenant_b, display_name="Memory API Tenant B"),
+        ])
+        await session.commit()
+
+    try:
+        for auth in (auth_a, auth_b):
+            await grant_customer_memory_consent_route(
+                CustomerMemoryConsentRequest(
+                    consent_confirmed=True,
+                    consent_note="Customer explicitly opted in.",
+                ),
+                customer_id,
+                auth,
+            )
+
+        async def write_for(auth, value):
+            return await write_customer_memory(
+                CustomerMemoryWrite(
+                    memory_key="preferred_language",
+                    category="communication_preference",
+                    value=value,
+                    consent_confirmed=True,
+                    consent_note="Customer confirmed this preference.",
+                    expires_in_days=30,
+                ),
+                customer_id,
+                auth,
+            )
+
+        await write_for(auth_a, "English")
+        await write_for(auth_b, "Kannada")
+
+        # Reads and exports are scoped to the caller's tenant, even when the
+        # customer ID and memory key are identical in another tenant.
+        assert (await read_customer_memory(customer_id, auth_a))[0].value == "English"
+        exported_a = await export_customer_memory_route(customer_id, auth_a)
+        assert [item.value for item in exported_a.items] == ["English"]
+
+        # Updating and deleting tenant A's item must leave tenant B's row intact.
+        await write_for(auth_a, "Hindi")
+        assert (await read_customer_memory(customer_id, auth_a))[0].value == "Hindi"
+        assert (await read_customer_memory(customer_id, auth_b))[0].value == "Kannada"
+
+        assert await remove_customer_memory(customer_id, "preferred_language", auth_a) == {
+            "deleted": True
+        }
+        assert await read_customer_memory(customer_id, auth_a) == []
+        assert (await read_customer_memory(customer_id, auth_b))[0].value == "Kannada"
+
+        # Consent withdrawal deletes only the caller tenant's memory and blocks
+        # its writes; the other tenant's consent and memory remain usable.
+        await write_for(auth_a, "English")
+        withdrawn = await withdraw_customer_memory_consent_route(customer_id, auth_a)
+        assert withdrawn["deleted_memories"] == 1
+        assert await read_customer_memory(customer_id, auth_a) == []
+        assert (await read_customer_memory(customer_id, auth_b))[0].value == "Kannada"
+
+        with pytest.raises(HTTPException) as blocked_write:
+            await write_for(auth_a, "Hindi")
+        assert blocked_write.value.status_code == 409
+        await write_for(auth_b, "Tamil")
+        assert (await read_customer_memory(customer_id, auth_b))[0].value == "Tamil"
+
+        # Re-consenting and purging tenant A must not alter tenant B's consent
+        # or data.
+        await grant_customer_memory_consent_route(
+            CustomerMemoryConsentRequest(
+                consent_confirmed=True,
+                consent_note="Customer opted in again.",
+            ),
+            customer_id,
+            auth_a,
+        )
+        await write_for(auth_a, "English")
+        purged = await purge_customer_memory_route(customer_id, auth_a)
+        assert purged["deleted_memories"] == 1
+        assert await read_customer_memory(customer_id, auth_a) == []
+        assert (await read_customer_memory(customer_id, auth_b))[0].value == "Tamil"
+
+        # Tenant B can still write after all tenant A lifecycle operations.
+        await write_for(auth_b, "Telugu")
+        assert (await read_customer_memory(customer_id, auth_b))[0].value == "Telugu"
+
+        async with SessionFactory() as session:
+            await set_tenant_context(session, tenant_b)
+            consent_b = await session.scalar(select(CustomerMemoryConsent).where(
+                CustomerMemoryConsent.tenant_id == tenant_b,
+                CustomerMemoryConsent.customer_id == customer_id,
+            ))
+            assert consent_b is not None
+            assert consent_b.withdrawn_at is None
+    finally:
+        for tenant_id in (tenant_a, tenant_b):
+            async with SessionFactory() as session:
+                await set_tenant_context(session, tenant_id)
+                await session.execute(delete(CustomerMemory).where(
+                    CustomerMemory.tenant_id == tenant_id
+                ))
+                await session.execute(delete(CustomerMemoryConsent).where(
+                    CustomerMemoryConsent.tenant_id == tenant_id
+                ))
+                await session.execute(delete(AuditEvent).where(
+                    AuditEvent.tenant_id == tenant_id
+                ))
+                await session.commit()
+        async with SessionFactory() as session:
+            await session.execute(delete(Tenant).where(
+                Tenant.id.in_([tenant_a, tenant_b])
+            ))
+            await session.commit()
